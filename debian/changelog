@@ -1,3 +1,11 @@
+lingmo-graphics (0.2.0) unstable; urgency=medium
+
+  * @supports conditions and @import resolution through parseFile().
+  * Box-model parsing, display: none, padding-aware reference widgets.
+  * box-shadow parsing and Canvas::fillShadow() for Button and TextField.
+
+ -- LingmoOS Contributors <contact@lingmo.org>  Mon, 08 Dec 2026 00:00:00 +0800
+
 lingmo-graphics (0.1.0) unstable; urgency=medium
 
   * Initial release.

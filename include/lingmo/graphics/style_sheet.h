@@ -52,6 +52,9 @@ struct Rule
     std::vector< Selector > selectors;
     std::vector< Declaration > declarations;
     MediaCondition media;
+    // False when the rule sits inside an @supports block the engine cannot
+    // satisfy; such rules are parsed but never applied.
+    bool supported = true;
     std::size_t order = 0;
 };
 
@@ -87,6 +90,7 @@ struct ParseErrorCode
         InvalidProperty,
         EmptyValue,
         InvalidKeyframes,
+        ImportFailed,
     };
 };
 
@@ -104,6 +108,8 @@ struct ParseOptions
     std::size_t maxInputSize = 4 * 1024 * 1024;
     std::size_t maxRules = 20000;
     std::size_t maxDeclarations = 65536;
+    // How deep @import chains may nest; cycles are reported as errors.
+    std::size_t maxImportDepth = 16;
 };
 
 struct ParseResult;
@@ -116,6 +122,10 @@ public:
     StyleSheet() = default;
 
     static ParseResult parse( std::string_view text, const ParseOptions& options = { } );
+
+    // Like parse(), but resolves @import rules relative to the file's folder.
+    // Imports inside plain parse() calls are reported and skipped.
+    static ParseResult parseFile( const std::string& path, const ParseOptions& options = { } );
 
     const std::vector< Rule >& rules() const { return m_rules; }
     const std::vector< Keyframes >& keyframes() const { return m_keyframes; }

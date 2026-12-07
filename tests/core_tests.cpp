@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -86,7 +87,7 @@ TEST( StyleSheetTest, ParsesRulesCommentsAndDeclarations )
 TEST( StyleSheetTest, ReportsErrorsAndKeepsGoodRules )
 {
     const render::ParseResult parsed = render::StyleSheet::parse( "Button { color: }\n"
-                                                                  "@supports (display: flex) { Button { color: #fff; } }\n"
+                                                                  "@font-face { font-family: \"Demo\"; }\n"
                                                                   "Label { color: #123456; }\n" );
     EXPECT_FALSE( parsed.ok() );
     ASSERT_EQ( 1u, parsed.sheet.rules().size() );
@@ -413,7 +414,7 @@ TEST( StyleSheetTest, EnforcesInputLimits )
 
 TEST( StyleSheetTest, ReportsMachineReadableErrorCodes )
 {
-    auto parsed = render::StyleSheet::parse( "@supports (display: flex) { A { color: #fff; } }\n" );
+    auto parsed = render::StyleSheet::parse( "@font-face { font-family: \"Demo\"; }\n" );
     ASSERT_FALSE( parsed.ok() );
     EXPECT_EQ( render::ParseErrorCode::UnsupportedAtRule, parsed.errors.front().code );
 
@@ -704,6 +705,157 @@ TEST( ResolverTest, ParsesTransitionLonghandsAndVariableTime )
     }
     EXPECT_EQ( "color", style.transitions[ 0 ].property );
     EXPECT_EQ( "background-color", style.transitions[ 1 ].property );
+}
+
+TEST( StyleSheetTest, EvaluatesSupportsConditions )
+{
+    const auto parsed = render::StyleSheet::parse( "@supports (display: flex) { Button { color: #ff0000; } }\n"
+                                                   "@supports (display: grid) { Button { color: #00ff00; } }\n"
+                                                   "@supports not (display: grid) { Button { background-color: "
+                                                   "#0000ff; } }\n"
+                                                   "@supports (unknown-property: 1px) { Button { opacity: 0.5; } }\n" );
+    ASSERT_TRUE( parsed.ok() ) << parsed.errors.front().message;
+    ASSERT_EQ( 4u, parsed.sheet.rules().size() );
+    EXPECT_TRUE( parsed.sheet.rules()[ 0 ].supported );
+    EXPECT_FALSE( parsed.sheet.rules()[ 1 ].supported );
+    EXPECT_TRUE( parsed.sheet.rules()[ 2 ].supported );
+    EXPECT_FALSE( parsed.sheet.rules()[ 3 ].supported );
+
+    const render::StyleResolver resolver( parsed.sheet, render::StyleNode::root() );
+    render::StyleNode button;
+    button.type = "Button";
+    const render::ComputedStyle style = resolver.compute( button );
+    ASSERT_TRUE( style.color );
+    EXPECT_EQ( render::Color::parse( "#ff0000" )->argb(), style.color->argb() );
+    ASSERT_TRUE( style.background_color );
+    EXPECT_EQ( render::Color::parse( "#0000ff" )->argb(), style.background_color->argb() );
+    EXPECT_FALSE( style.opacity.has_value() );
+}
+
+TEST( ResolverTest, ParsesBoxModelProperties )
+{
+    const auto parsed = render::StyleSheet::parse(
+        "Button { padding: 4px 8px 6px; margin: 2px 10px; width: 120px; height: 40px;\n"
+        "  min-width: 80px; max-height: 64px; gap: 6px; display: flex;\n"
+        "  flex-direction: column-reverse; justify-content: space-between;\n"
+        "  align-items: center; flex-wrap: wrap; }\n" );
+    ASSERT_TRUE( parsed.ok() ) << parsed.errors.front().message;
+
+    const render::StyleResolver resolver( parsed.sheet, render::StyleNode::root() );
+    render::StyleNode button;
+    button.type = "Button";
+    const render::ComputedStyle style = resolver.compute( button );
+
+    ASSERT_TRUE( style.padding.top );
+    ASSERT_TRUE( style.padding.right );
+    ASSERT_TRUE( style.padding.bottom );
+    ASSERT_TRUE( style.padding.left );
+    EXPECT_DOUBLE_EQ( 4, style.padding.top->value );
+    EXPECT_DOUBLE_EQ( 8, style.padding.right->value );
+    EXPECT_DOUBLE_EQ( 6, style.padding.bottom->value );
+    EXPECT_DOUBLE_EQ( 8, style.padding.left->value );
+
+    ASSERT_TRUE( style.margin.top );
+    ASSERT_TRUE( style.margin.right );
+    EXPECT_DOUBLE_EQ( 2, style.margin.top->value );
+    EXPECT_DOUBLE_EQ( 10, style.margin.right->value );
+
+    ASSERT_TRUE( style.width );
+    ASSERT_TRUE( style.height );
+    EXPECT_DOUBLE_EQ( 120, style.width->value );
+    EXPECT_DOUBLE_EQ( 40, style.height->value );
+    ASSERT_TRUE( style.min_width );
+    ASSERT_TRUE( style.max_height );
+    EXPECT_DOUBLE_EQ( 80, style.min_width->value );
+    EXPECT_DOUBLE_EQ( 64, style.max_height->value );
+    ASSERT_TRUE( style.gap );
+    EXPECT_DOUBLE_EQ( 6, style.gap->value );
+
+    ASSERT_TRUE( style.display );
+    EXPECT_EQ( render::Display::Flex, *style.display );
+    ASSERT_TRUE( style.flex_direction );
+    EXPECT_EQ( render::FlexDirection::ColumnReverse, *style.flex_direction );
+    ASSERT_TRUE( style.justify_content );
+    EXPECT_EQ( render::JustifyContent::SpaceBetween, *style.justify_content );
+    ASSERT_TRUE( style.align_items );
+    EXPECT_EQ( render::AlignItems::Center, *style.align_items );
+    ASSERT_TRUE( style.flex_wrap );
+    EXPECT_EQ( render::FlexWrap::Wrap, *style.flex_wrap );
+}
+
+TEST( ResolverTest, ParsesBoxShadowLayers )
+{
+    const auto parsed = render::StyleSheet::parse(
+        "Button { box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5), inset 0 0 0 1px #ff0000; }\n" );
+    ASSERT_TRUE( parsed.ok() ) << parsed.errors.front().message;
+
+    const render::StyleResolver resolver( parsed.sheet, render::StyleNode::root() );
+    render::StyleNode button;
+    button.type = "Button";
+    const render::ComputedStyle style = resolver.compute( button );
+
+    ASSERT_EQ( 2u, style.box_shadows.size() );
+    EXPECT_FALSE( style.box_shadows[ 0 ].inset );
+    EXPECT_DOUBLE_EQ( 0, style.box_shadows[ 0 ].offset_x.value );
+    EXPECT_DOUBLE_EQ( 2, style.box_shadows[ 0 ].offset_y.value );
+    EXPECT_DOUBLE_EQ( 6, style.box_shadows[ 0 ].blur.value );
+    EXPECT_DOUBLE_EQ( 0, style.box_shadows[ 0 ].spread.value );
+    EXPECT_EQ( 0x80u, style.box_shadows[ 0 ].color.alpha );
+
+    EXPECT_TRUE( style.box_shadows[ 1 ].inset );
+    EXPECT_DOUBLE_EQ( 1, style.box_shadows[ 1 ].spread.value );
+    EXPECT_EQ( render::Color::parse( "#ff0000" )->argb(), style.box_shadows[ 1 ].color.argb() );
+}
+
+TEST( StyleSheetTest, ResolvesImportsRecursively )
+{
+    const std::filesystem::path directory
+        = std::filesystem::temp_directory_path() / "lingmo-graphics-import-tests";
+    std::filesystem::create_directories( directory );
+    {
+        std::ofstream base( directory / "base.css" );
+        base << "Button { color: #111111; }\n"
+             << "@import \"nested.css\";\n"
+             << "Label { color: #333333; }\n";
+    }
+    {
+        std::ofstream nested( directory / "nested.css" );
+        nested << "Switch { color: #222222; }\n";
+    }
+
+    const auto parsed = render::StyleSheet::parseFile( ( directory / "base.css" ).string() );
+    ASSERT_TRUE( parsed.ok() ) << parsed.errors.front().message;
+    ASSERT_EQ( 3u, parsed.sheet.rules().size() );
+
+    const render::StyleResolver resolver( parsed.sheet, render::StyleNode::root() );
+    render::StyleNode toggle;
+    toggle.type = "Switch";
+    ASSERT_TRUE( resolver.compute( toggle ).color );
+    EXPECT_EQ( render::Color::parse( "#222222" )->argb(), resolver.compute( toggle ).color->argb() );
+
+    // Imports are only resolved by parseFile; a plain text parse reports them.
+    const auto textParsed = render::StyleSheet::parse( "@import \"nested.css\";\n" );
+    ASSERT_FALSE( textParsed.ok() );
+    EXPECT_EQ( render::ParseErrorCode::ImportFailed, textParsed.errors.front().code );
+}
+
+TEST( StyleSheetTest, ReportsImportCycles )
+{
+    const std::filesystem::path directory
+        = std::filesystem::temp_directory_path() / "lingmo-graphics-import-cycle";
+    std::filesystem::create_directories( directory );
+    {
+        std::ofstream first( directory / "first.css" );
+        first << "@import \"second.css\";\n";
+    }
+    {
+        std::ofstream second( directory / "second.css" );
+        second << "@import \"first.css\";\n";
+    }
+
+    const auto parsed = render::StyleSheet::parseFile( ( directory / "first.css" ).string() );
+    ASSERT_FALSE( parsed.ok() );
+    EXPECT_EQ( render::ParseErrorCode::ImportFailed, parsed.errors.front().code );
 }
 
 

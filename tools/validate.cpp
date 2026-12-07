@@ -3,9 +3,7 @@
 
 // Validates theme files: exits non-zero when a sheet has errors.
 
-#include <fstream>
 #include <iostream>
-#include <sstream>
 #include <string>
 
 #include "lingmo/graphics/style_sheet.h"
@@ -48,21 +46,10 @@ codeName( render::ParseErrorCode::Value code )
         return "invalid-property";
     case render::ParseErrorCode::EmptyValue:
         return "empty-value";
+    case render::ParseErrorCode::ImportFailed:
+        return "import-failed";
     }
     return "unknown";
-}
-
-std::string
-readFile( const std::string& path )
-{
-    std::ifstream file( path );
-    if ( !file )
-    {
-        return { };
-    }
-    std::ostringstream contents;
-    contents << file.rdbuf();
-    return contents.str();
 }
 
 }  // namespace
@@ -80,15 +67,7 @@ main( int argc, char** argv )
     for ( int i = 1; i < argc; ++i )
     {
         const std::string path = argv[ i ];
-        const std::string text = readFile( path );
-        if ( text.empty() )
-        {
-            std::cerr << path << ": cannot read file\n";
-            failed = true;
-            continue;
-        }
-
-        const render::ParseResult parsed = render::StyleSheet::parse( text );
+        const render::ParseResult parsed = render::StyleSheet::parseFile( path );
         for ( const render::ParseError& error : parsed.errors )
         {
             std::cerr << path << ":" << error.line << ":" << error.column << ": [" << codeName( error.code ) << "] "

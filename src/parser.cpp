@@ -4,10 +4,15 @@
 #include "lingmo/graphics/style_sheet.h"
 
 #include <algorithm>
+#include <cctype>
+#include <filesystem>
+#include <fstream>
+#include <optional>
+#include <set>
+#include <sstream>
+#include <system_error>
 
 #include "lingmo/graphics/value.h"
-#include <cctype>
-#include <optional>
 
 namespace Lingmo::render
 {
@@ -514,6 +519,382 @@ parseMediaPrelude( std::string_view text )
     return condition;
 }
 
+// The declaration names the resolver understands. @supports is evaluated
+// against this list so a theme can guard a newer declaration.
+bool
+isSupportedProperty( std::string_view property )
+{
+    static constexpr std::string_view kProperties[] = {
+        "color",
+        "background-color",
+        "border-color",
+        "border-radius",
+        "border-width",
+        "font-size",
+        "font-family",
+        "font-weight",
+        "opacity",
+        "padding",
+        "padding-top",
+        "padding-right",
+        "padding-bottom",
+        "padding-left",
+        "margin",
+        "margin-top",
+        "margin-right",
+        "margin-bottom",
+        "margin-left",
+        "width",
+        "height",
+        "min-width",
+        "min-height",
+        "max-width",
+        "max-height",
+        "gap",
+        "display",
+        "flex-direction",
+        "justify-content",
+        "align-items",
+        "flex-wrap",
+        "box-shadow",
+        "transition",
+        "transition-property",
+        "transition-duration",
+        "transition-delay",
+        "transition-timing-function",
+        "animation",
+        "animation-name",
+        "animation-duration",
+        "animation-delay",
+        "animation-iteration-count",
+        "animation-timing-function",
+        "animation-direction",
+        "animation-fill-mode",
+    };
+    if ( property.rfind( "--", 0 ) == 0 )
+    {
+        return true;
+    }
+    return std::find( std::begin( kProperties ), std::end( kProperties ), property ) != std::end( kProperties );
+}
+
+// Evaluates an @supports prelude: `(property: value)` conditions joined with
+// `and`/`or` and negated with `not`. Unknown properties and unsupported values
+// (such as `display: grid`) are reported as not supported.
+class SupportsParser
+{
+public:
+    explicit SupportsParser( std::string_view text )
+        : m_text( text )
+    {
+    }
+
+    bool matches()
+    {
+        const std::optional< bool > result = parseOr();
+        skipSpace();
+        return result.value_or( false ) && m_pos == m_text.size();
+    }
+
+private:
+    void skipSpace()
+    {
+        while ( m_pos < m_text.size() && isSpace( m_text[ m_pos ] ) )
+        {
+            ++m_pos;
+        }
+    }
+
+    std::optional< bool > parseOr()
+    {
+        auto left = parseAnd();
+        if ( !left )
+        {
+            return std::nullopt;
+        }
+        while ( true )
+        {
+            skipSpace();
+            if ( !consumeKeyword( "or" ) )
+            {
+                return left;
+            }
+            const auto right = parseAnd();
+            if ( !right )
+            {
+                return std::nullopt;
+            }
+            *left = *left || *right;
+        }
+    }
+
+    std::optional< bool > parseAnd()
+    {
+        auto left = parseUnary();
+        if ( !left )
+        {
+            return std::nullopt;
+        }
+        while ( true )
+        {
+            skipSpace();
+            if ( !consumeKeyword( "and" ) )
+            {
+                return left;
+            }
+            const auto right = parseUnary();
+            if ( !right )
+            {
+                return std::nullopt;
+            }
+            *left = *left && *right;
+        }
+    }
+
+    std::optional< bool > parseUnary()
+    {
+        skipSpace();
+        if ( m_pos >= m_text.size() )
+        {
+            return std::nullopt;
+        }
+        if ( consumeKeyword( "not" ) )
+        {
+            const auto value = parseUnary();
+            if ( !value )
+            {
+                return std::nullopt;
+            }
+            return !*value;
+        }
+        if ( m_text[ m_pos ] != '(' )
+        {
+            return std::nullopt;
+        }
+        const std::size_t close = matchingParen( m_pos );
+        if ( close == kNpos )
+        {
+            return std::nullopt;
+        }
+        const std::string_view inner = trimmed( m_text.substr( m_pos + 1, close - m_pos - 1 ) );
+        m_pos = close + 1;
+        if ( inner.rfind( "selector(", 0 ) == 0 || inner.rfind( "font-tech(", 0 ) == 0
+             || inner.rfind( "font-format(", 0 ) == 0 )
+        {
+            return false;
+        }
+        return supportsDeclaration( inner );
+    }
+
+    bool consumeKeyword( std::string_view keyword )
+    {
+        if ( m_text.size() - m_pos < keyword.size() )
+        {
+            return false;
+        }
+        if ( lower( m_text.substr( m_pos, keyword.size() ) ) != keyword )
+        {
+            return false;
+        }
+        const std::size_t next = m_pos + keyword.size();
+        if ( next < m_text.size()
+             && ( std::isalnum( static_cast< unsigned char >( m_text[ next ] ) ) || m_text[ next ] == '-'
+                  || m_text[ next ] == '_' ) )
+        {
+            return false;
+        }
+        m_pos = next;
+        return true;
+    }
+
+    std::size_t matchingParen( std::size_t open ) const
+    {
+        int depth = 1;
+        for ( std::size_t i = open + 1; i < m_text.size(); ++i )
+        {
+            if ( m_text[ i ] == '(' )
+            {
+                ++depth;
+            }
+            else if ( m_text[ i ] == ')' )
+            {
+                --depth;
+                if ( depth == 0 )
+                {
+                    return i;
+                }
+            }
+        }
+        return kNpos;
+    }
+
+    static bool supportsDeclaration( std::string_view declaration )
+    {
+        const std::size_t colon = declaration.find( ':' );
+        const std::string name = lower( trimmed( declaration.substr( 0, colon ) ) );
+        if ( !isSupportedProperty( name ) )
+        {
+            return false;
+        }
+        if ( colon == kNpos )
+        {
+            return true;
+        }
+        const std::string value = lower( trimmed( declaration.substr( colon + 1 ) ) );
+        if ( value.empty() )
+        {
+            return false;
+        }
+        if ( name == "display" )
+        {
+            return value == "block" || value == "inline" || value == "flex" || value == "inline-flex"
+                || value == "none";
+        }
+        return true;
+    }
+
+    std::string_view m_text;
+    std::size_t m_pos = 0;
+};
+
+// Extracts the target from an @import prelude: `url(...)` or a quoted string.
+// A trailing media query is ignored.
+std::string
+parseImportTarget( std::string_view prelude )
+{
+    prelude = trimmed( prelude );
+    if ( prelude.empty() )
+    {
+        return { };
+    }
+    if ( prelude.size() >= 4 && lower( prelude.substr( 0, 4 ) ) == "url(" )
+    {
+        const std::size_t close = prelude.find( ')' );
+        if ( close == kNpos )
+        {
+            return { };
+        }
+        return unquote( trimmed( prelude.substr( 4, close - 4 ) ) );
+    }
+    if ( prelude.front() == '"' || prelude.front() == '\'' )
+    {
+        const std::size_t close = prelude.find( prelude.front(), 1 );
+        if ( close == kNpos )
+        {
+            return { };
+        }
+        return std::string( prelude.substr( 1, close - 1 ) );
+    }
+    return { };
+}
+
+// Parses the rule list inside an @media or @supports block.
+void
+parseNestedRules( std::string_view text,
+                  std::size_t cursor,
+                  std::size_t close,
+                  const MediaCondition& media,
+                  bool supported,
+                  const ParseOptions& options,
+                  std::vector< Rule >& rules,
+                  std::vector< ParseError >& errors,
+                  std::size_t& declarationCount )
+{
+    while ( true )
+    {
+        cursor = skipSpaceAndComments( text, cursor, errors );
+        if ( cursor >= close )
+        {
+            break;
+        }
+        if ( rules.size() >= options.maxRules )
+        {
+            addError( errors,
+                      text,
+                      cursor,
+                      ParseErrorCode::TooManyRules,
+                      "Style sheet has more rules than the configured limit" );
+            break;
+        }
+        if ( text[ cursor ] == '@' )
+        {
+            addError( errors, text, cursor, ParseErrorCode::UnsupportedAtRule, "Nested at-rules are not supported" );
+            const std::size_t nestedOpen = findTopLevel( text, cursor, '{' );
+            if ( nestedOpen == kNpos )
+            {
+                break;
+            }
+            const std::size_t nestedClose = findClosingBrace( text, nestedOpen );
+            if ( nestedClose == kNpos || nestedClose > close )
+            {
+                break;
+            }
+            cursor = nestedClose + 1;
+            continue;
+        }
+
+        const std::size_t ruleOpen = findTopLevel( text, cursor, '{' );
+        if ( ruleOpen == kNpos || ruleOpen > close )
+        {
+            addError( errors, text, cursor, ParseErrorCode::ExpectedBlock, "Expected '{'" );
+            break;
+        }
+        const std::size_t ruleClose = findClosingBrace( text, ruleOpen );
+        if ( ruleClose == kNpos || ruleClose > close )
+        {
+            addError( errors, text, ruleOpen, ParseErrorCode::UnterminatedRule, "Unterminated rule" );
+            break;
+        }
+
+        std::vector< Selector > selectors;
+        bool valid = true;
+        for ( const Part& part : splitTopLevel( text.substr( cursor, ruleOpen - cursor ), cursor, ',' ) )
+        {
+            const auto selector = Selector::parse( trimmed( part.text ) );
+            if ( !selector )
+            {
+                addError( errors, text, part.offset, ParseErrorCode::UnsupportedSelector, "Unsupported selector" );
+                valid = false;
+                break;
+            }
+            selectors.push_back( *selector );
+        }
+
+        if ( valid && !selectors.empty() )
+        {
+            std::vector< Declaration > declarations;
+            parseDeclarations( text,
+                               text.substr( ruleOpen + 1, ruleClose - ruleOpen - 1 ),
+                               ruleOpen + 1,
+                               declarations,
+                               errors,
+                               declarationCount,
+                               options );
+            if ( !declarations.empty() )
+            {
+                Rule rule;
+                rule.selectors = std::move( selectors );
+                rule.declarations = std::move( declarations );
+                rule.media = media;
+                rule.supported = supported;
+                rule.order = rules.size();
+                rules.push_back( std::move( rule ) );
+            }
+        }
+        cursor = ruleClose + 1;
+    }
+}
+
+void parseInto( std::string_view text,
+                const ParseOptions& options,
+                const std::filesystem::path* baseDirectory,
+                std::size_t depth,
+                std::set< std::string >& imported,
+                std::vector< Rule >& rules,
+                std::vector< Keyframes >& keyframes,
+                std::vector< ParseError >& errors,
+                std::size_t& declarationCount );
+
 }  // namespace
 
 ParseResult
@@ -522,13 +903,32 @@ parseStyleSheet( std::string_view text, const ParseOptions& options )
     std::vector< Rule > rules;
     std::vector< Keyframes > keyframes;
     std::vector< ParseError > errors;
-    std::size_t offset = 0;
     std::size_t declarationCount = 0;
+    std::set< std::string > imported;
+    parseInto( text, options, nullptr, 0, imported, rules, keyframes, errors, declarationCount );
+    return { StyleSheet( std::move( rules ), std::move( keyframes ) ), std::move( errors ) };
+}
+
+namespace
+{
+
+void
+parseInto( std::string_view text,
+           const ParseOptions& options,
+           const std::filesystem::path* baseDirectory,
+           std::size_t depth,
+           std::set< std::string >& imported,
+           std::vector< Rule >& rules,
+           std::vector< Keyframes >& keyframes,
+           std::vector< ParseError >& errors,
+           std::size_t& declarationCount )
+{
+    std::size_t offset = 0;
 
     if ( text.size() > options.maxInputSize )
     {
         addError( errors, text, 0, ParseErrorCode::InputTooLarge, "Style sheet is larger than the configured limit" );
-        return { StyleSheet( std::vector< Rule > { } ), std::move( errors ) };
+        return;
     }
 
     const std::string sanitized = blankComments( text );
@@ -658,91 +1058,118 @@ parseStyleSheet( std::string_view text, const ParseOptions& options )
                 }
 
                 const MediaCondition media = parseMediaPrelude( text.substr( offset + 6, open - offset - 6 ) );
-                std::size_t cursor = open + 1;
-                while ( true )
-                {
-                    cursor = skipSpaceAndComments( text, cursor, errors );
-                    if ( cursor >= close )
-                    {
-                        break;
-                    }
-                    if ( rules.size() >= options.maxRules )
-                    {
-                        addError( errors,
-                                  text,
-                                  cursor,
-                                  ParseErrorCode::TooManyRules,
-                                  "Style sheet has more rules than the configured limit" );
-                        break;
-                    }
-                    if ( text[ cursor ] == '@' )
-                    {
-                        addError( errors, text, cursor, ParseErrorCode::UnsupportedAtRule, "Nested at-rules are not supported" );
-                        const std::size_t nestedOpen = findTopLevel( text, cursor, '{' );
-                        if ( nestedOpen == kNpos )
-                        {
-                            break;
-                        }
-                        const std::size_t nestedClose = findClosingBrace( text, nestedOpen );
-                        if ( nestedClose == kNpos || nestedClose > close )
-                        {
-                            break;
-                        }
-                        cursor = nestedClose + 1;
-                        continue;
-                    }
-
-                    const std::size_t ruleOpen = findTopLevel( text, cursor, '{' );
-                    if ( ruleOpen == kNpos || ruleOpen > close )
-                    {
-                        addError( errors, text, cursor, ParseErrorCode::ExpectedBlock, "Expected '{'" );
-                        break;
-                    }
-                    const std::size_t ruleClose = findClosingBrace( text, ruleOpen );
-                    if ( ruleClose == kNpos || ruleClose > close )
-                    {
-                        addError( errors, text, ruleOpen, ParseErrorCode::UnterminatedRule, "Unterminated rule" );
-                        break;
-                    }
-
-                    std::vector< Selector > selectors;
-                    bool valid = true;
-                    for ( const Part& part :
-                          splitTopLevel( text.substr( cursor, ruleOpen - cursor ), cursor, ',' ) )
-                    {
-                        const auto selector = Selector::parse( trimmed( part.text ) );
-                        if ( !selector )
-                        {
-                            addError( errors, text, part.offset, ParseErrorCode::UnsupportedSelector, "Unsupported selector" );
-                            valid = false;
-                            break;
-                        }
-                        selectors.push_back( *selector );
-                    }
-
-                    if ( valid && !selectors.empty() )
-                    {
-                        std::vector< Declaration > declarations;
-                        parseDeclarations( text,
-                                           text.substr( ruleOpen + 1, ruleClose - ruleOpen - 1 ),
-                                           ruleOpen + 1,
-                                           declarations,
-                                           errors,
-                                           declarationCount,
-                                           options );
-                        if ( !declarations.empty() )
-                        {
-                            Rule rule;
-                            rule.selectors = std::move( selectors );
-                            rule.declarations = std::move( declarations );
-                            rule.media = media;
-                            rule.order = rules.size();
-                            rules.push_back( std::move( rule ) );
-                        }
-                    }
-                    cursor = ruleClose + 1;
-                }
+                parseNestedRules(
+                    text, open + 1, close, media, true, options, rules, errors, declarationCount );
                 offset = close + 1;
+                continue;
+            }
+
+            const bool isSupports
+                = text.size() - offset >= 9 && lower( text.substr( offset, 9 ) ) == "@supports"
+                  && ( offset + 9 >= text.size() || isSpace( text[ offset + 9 ] ) || text[ offset + 9 ] == '(' );
+            if ( isSupports )
+            {
+                const std::size_t open = findTopLevel( text, offset, '{' );
+                if ( open == kNpos )
+                {
+                    addError( errors, text, offset, ParseErrorCode::ExpectedBlock, "Expected '{' after @supports" );
+                    break;
+                }
+                const std::size_t close = findClosingBrace( text, open );
+                if ( close == kNpos )
+                {
+                    addError( errors, text, open, ParseErrorCode::UnterminatedRule, "Unterminated @supports" );
+                    break;
+                }
+
+                SupportsParser supports( trimmed( text.substr( offset + 9, open - offset - 9 ) ) );
+                parseNestedRules(
+                    text, open + 1, close, MediaCondition { }, supports.matches(), options, rules, errors, declarationCount );
+                offset = close + 1;
+                continue;
+            }
+
+            const bool isImport
+                = text.size() - offset >= 7 && lower( text.substr( offset, 7 ) ) == "@import"
+                  && ( offset + 7 >= text.size() || isSpace( text[ offset + 7 ] ) || text[ offset + 7 ] == '"'
+                       || text[ offset + 7 ] == '\'' );
+            if ( isImport )
+            {
+                const std::size_t semicolon = findTopLevel( text, offset, ';' );
+                if ( semicolon == kNpos )
+                {
+                    addError( errors, text, offset, ParseErrorCode::ImportFailed, "Expected ';' after @import" );
+                    break;
+                }
+                const std::string target = parseImportTarget( text.substr( offset + 7, semicolon - offset - 7 ) );
+                if ( target.empty() )
+                {
+                    addError( errors, text, offset, ParseErrorCode::ImportFailed, "@import needs a path" );
+                }
+                else if ( !baseDirectory )
+                {
+                    addError( errors,
+                              text,
+                              offset,
+                              ParseErrorCode::ImportFailed,
+                              "@import is only resolved by StyleSheet::parseFile" );
+                }
+                else if ( depth >= options.maxImportDepth )
+                {
+                    addError( errors,
+                              text,
+                              offset,
+                              ParseErrorCode::ImportFailed,
+                              "Import chain is deeper than the configured limit" );
+                }
+                else
+                {
+                    std::filesystem::path path( target );
+                    if ( path.is_relative() )
+                    {
+                        path = *baseDirectory / path;
+                    }
+                    std::error_code error;
+                    std::filesystem::path canonical = std::filesystem::weakly_canonical( path, error );
+                    if ( error )
+                    {
+                        canonical = path.lexically_normal();
+                    }
+                    const std::string key = canonical.string();
+                    if ( imported.contains( key ) )
+                    {
+                        addError( errors, text, offset, ParseErrorCode::ImportFailed, "Import cycle at " + key );
+                    }
+                    else
+                    {
+                        std::ifstream file( key, std::ios::binary );
+                        if ( !file )
+                        {
+                            addError( errors,
+                                      text,
+                                      offset,
+                                      ParseErrorCode::ImportFailed,
+                                      "Cannot open imported style sheet " + key );
+                        }
+                        else
+                        {
+                            std::ostringstream buffer;
+                            buffer << file.rdbuf();
+                            const std::filesystem::path directory = canonical.parent_path();
+                            imported.insert( key );
+                            parseInto( buffer.str(),
+                                       options,
+                                       &directory,
+                                       depth + 1,
+                                       imported,
+                                       rules,
+                                       keyframes,
+                                       errors,
+                                       declarationCount );
+                        }
+                    }
+                }
+                offset = semicolon + 1;
                 continue;
             }
 
@@ -837,14 +1264,50 @@ parseStyleSheet( std::string_view text, const ParseOptions& options )
             break;
         }
     }
-
-    return { StyleSheet( std::move( rules ), std::move( keyframes ) ), std::move( errors ) };
 }
+
+}  // namespace
 
 ParseResult
 StyleSheet::parse( std::string_view text, const ParseOptions& options )
 {
     return parseStyleSheet( text, options );
+}
+
+ParseResult
+StyleSheet::parseFile( const std::string& path, const ParseOptions& options )
+{
+    ParseResult result;
+    std::ifstream file( path, std::ios::binary );
+    if ( !file )
+    {
+        ParseError error;
+        error.code = ParseErrorCode::ImportFailed;
+        error.message = "Cannot open style sheet " + path;
+        result.errors.push_back( std::move( error ) );
+        return result;
+    }
+
+    std::ostringstream buffer;
+    buffer << file.rdbuf();
+
+    std::error_code ec;
+    std::filesystem::path canonical = std::filesystem::weakly_canonical( std::filesystem::path( path ), ec );
+    if ( ec )
+    {
+        canonical = std::filesystem::path( path ).lexically_normal();
+    }
+
+    std::vector< Rule > rules;
+    std::vector< Keyframes > keyframes;
+    std::vector< ParseError > errors;
+    std::size_t declarationCount = 0;
+    std::set< std::string > imported { canonical.string() };
+
+    const std::filesystem::path directory = canonical.parent_path();
+    parseInto( buffer.str(), options, &directory, 1, imported, rules, keyframes, errors, declarationCount );
+
+    return { StyleSheet( std::move( rules ), std::move( keyframes ) ), std::move( errors ) };
 }
 
 const Keyframes*

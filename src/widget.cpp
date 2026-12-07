@@ -781,6 +781,11 @@ Widget::isAnimating() const
 void
 Widget::paint( Canvas& canvas ) const
 {
+    // `display: none` hides the subtree, as in CSS.
+    if ( style().display == Display::None )
+    {
+        return;
+    }
     paintSelf( canvas );
     for ( const std::unique_ptr< Widget >& child : m_children )
     {

@@ -11,7 +11,7 @@ renderer for demos and tests.
 namespace is `Lingmo::render`. Existing SDK controls are not modified; the SDK
 will consume this library as an optional dependency behind new, opt-in widgets.
 
-Status: 0.1.0.
+Status: 0.2.0.
 
 ## Packages
 
@@ -107,16 +107,25 @@ states change; `Widget::advance()` drives the frames.
 
 `@media` blocks are evaluated for `prefers-color-scheme` (light/dark) and
 `prefers-reduced-motion` (reduce/no-preference); other queries never match.
-Not supported: pseudo-elements, `@supports`, `@import` and CSS layout. See
+`@supports` is evaluated against the declarations the resolver understands, and
+`@import` chains are resolved by `StyleSheet::parseFile()` relative to the
+importing file, with cycles and depth reported as errors. Box-model declarations
+(`padding`, `margin`, `width`, `height`, `min-*`, `max-*`, `gap`), `display`
+(including `display: none`), the flex container properties and `box-shadow` are
+parsed into `ComputedStyle`; reference widgets apply padding to their content
+box and paint outer shadows.
+
+Not supported: pseudo-elements, `transform`, inset shadow painting and a full
+flex layout engine (the reference tree keeps explicit bounds). See
 [Writing a theme](docs/theme-authoring.md) and
 [Architecture](docs/architecture.md).
 
 ### Limits
 
-Theme files are untrusted input. The parser defaults to 4 MiB, 20,000 rules
-and 65,536 declarations, and reports `InputTooLarge`, `TooManyRules` or
-`TooManyDeclarations` instead of exhausting memory. Errors are recoverable:
-valid rules still load.
+Theme files are untrusted input. The parser defaults to 4 MiB per file, 20,000
+rules, 65,536 declarations and 16 nested imports, and reports
+`InputTooLarge`, `TooManyRules`, `TooManyDeclarations` or `ImportFailed`
+instead of exhausting memory. Errors are recoverable: valid rules still load.
 
 ## Fluent and Material You themes
 

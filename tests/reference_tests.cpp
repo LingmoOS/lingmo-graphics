@@ -291,6 +291,93 @@ TEST( ReferenceWidgetTest, RunsKeyframeAnimations )
     EXPECT_FALSE( button.isAnimating() );
 }
 
+TEST( ReferenceWidgetTest, SkipsPaintingDisplayNone )
+{
+    const auto parsed = render::StyleSheet::parse( "Button { display: none; background-color: #ff0000; }\n" );
+    ASSERT_TRUE( parsed.ok() ) << parsed.errors.front().message;
+    const render::StyleContext context( parsed.sheet );
+
+    render::Canvas canvas( 120, 80, 2 );
+    canvas.clear( render::Color { 0xFF, 0xFF, 0xFF } );
+
+    render::Button button;
+    button.setText( "Hidden" );
+    button.setBounds( { 10, 10, 100, 40 } );
+    button.setContext( &context );
+    button.paint( canvas );
+
+    const render::Image image = canvas.image();
+    EXPECT_EQ( 0xFFFFFFFFu, image.pixel( 50, 30 ) );
+}
+
+TEST( ReferenceWidgetTest, PaintsBoxShadowBehindTheWidget )
+{
+    const auto parsed
+        = render::StyleSheet::parse( "Button { background-color: transparent; border-width: 0; "
+                                     "box-shadow: 0 10px 0 0 #ff0000; }\n" );
+    ASSERT_TRUE( parsed.ok() ) << parsed.errors.front().message;
+    const render::StyleContext context( parsed.sheet );
+
+    render::Canvas canvas( 200, 120, 2 );
+    canvas.clear( render::Color { 0xFF, 0xFF, 0xFF } );
+
+    render::Button button;
+    button.setBounds( { 20, 20, 120, 40 } );
+    button.setContext( &context );
+    button.paint( canvas );
+
+    const render::Image image = canvas.image();
+    const std::uint32_t shadow = image.pixel( 60, 67 );
+    EXPECT_NEAR( 0xFF, red( shadow ), 2 );
+    EXPECT_NEAR( 0x00, green( shadow ), 2 );
+    EXPECT_NEAR( 0x00, blue( shadow ), 2 );
+    // Above the shadow the transparent button leaves the background alone.
+    EXPECT_EQ( 0xFFFFFFFFu, image.pixel( 60, 25 ) );
+}
+
+TEST( ReferenceWidgetTest, AppliesPaddingToTheContentBox )
+{
+    auto firstInkColumn = []( bool padded )
+    {
+        std::string css = "Label { color: #000000; font-size: 20px; ";
+        if ( padded )
+        {
+            css += "padding-left: 80px; ";
+        }
+        css += "}\n";
+        const auto parsed = render::StyleSheet::parse( css );
+        EXPECT_TRUE( parsed.ok() ) << parsed.errors.front().message;
+        const render::StyleContext context( parsed.sheet );
+
+        render::Canvas canvas( 280, 60, 2 );
+        canvas.clear( render::Color { 0xFF, 0xFF, 0xFF } );
+
+        render::Label label;
+        label.setText( "MMMM" );
+        label.setBounds( { 10, 10, 220, 40 } );
+        label.setContext( &context );
+        label.paint( canvas );
+
+        const render::Image image = canvas.image();
+        for ( int x = 0; x < image.width(); ++x )
+        {
+            for ( int y = 0; y < image.height(); ++y )
+            {
+                if ( red( image.pixel( x, y ) ) < 128 )
+                {
+                    return x;
+                }
+            }
+        }
+        return image.width();
+    };
+
+    const int plain = firstInkColumn( false );
+    const int padded = firstInkColumn( true );
+    EXPECT_GT( plain, 0 );
+    EXPECT_GT( padded, plain + 40 );
+}
+
 TEST( ReferenceWidgetTest, EasesStateWeightsForControls )
 {
     const auto parsed = render::StyleSheet::parse( "Switch { transition: background-color 100ms linear; }\n" );

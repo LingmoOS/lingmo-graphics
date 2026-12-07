@@ -44,6 +44,71 @@ struct AnimationSpec
     bool fill_forwards = false;
 };
 
+// One layer of `box-shadow`. Offsets, blur and spread are lengths; when a
+// layer omits its colour the engine uses a translucent black because it has no
+// `currentColor` context here.
+struct BoxShadow
+{
+    bool inset = false;
+    Length offset_x { 0, Length::Unit::Pixels };
+    Length offset_y { 0, Length::Unit::Pixels };
+    Length blur { 0, Length::Unit::Pixels };
+    Length spread { 0, Length::Unit::Pixels };
+    Color color { 0, 0, 0, 0x40 };
+};
+
+enum class Display
+{
+    Block,
+    Inline,
+    Flex,
+    InlineFlex,
+    None,
+};
+
+enum class FlexDirection
+{
+    Row,
+    RowReverse,
+    Column,
+    ColumnReverse,
+};
+
+enum class JustifyContent
+{
+    FlexStart,
+    FlexEnd,
+    Center,
+    SpaceBetween,
+    SpaceAround,
+    SpaceEvenly,
+};
+
+enum class AlignItems
+{
+    Stretch,
+    FlexStart,
+    FlexEnd,
+    Center,
+    Baseline,
+};
+
+enum class FlexWrap
+{
+    NoWrap,
+    Wrap,
+    WrapReverse,
+};
+
+// The four edges of a padding or margin box.
+struct Edges
+{
+    std::optional< Length > top;
+    std::optional< Length > right;
+    std::optional< Length > bottom;
+    std::optional< Length > left;
+};
+
 // The properties the engine understands. Anything else in a style sheet is
 // kept for forward compatibility but ignored by the resolver.
 struct ComputedStyle
@@ -57,6 +122,29 @@ struct ComputedStyle
     std::optional< std::string > font_family;
     std::optional< int > font_weight;
     std::optional< double > opacity;
+
+    // Box model. The reference widgets apply padding to their content box;
+    // margins and explicit widths are exposed to hosts, but the reference
+    // layout stays an explicit bounds tree and does not run a flex engine.
+    Edges padding;
+    Edges margin;
+    std::optional< Length > width;
+    std::optional< Length > height;
+    std::optional< Length > min_width;
+    std::optional< Length > min_height;
+    std::optional< Length > max_width;
+    std::optional< Length > max_height;
+    std::optional< Length > gap;
+
+    std::optional< Display > display;
+    std::optional< FlexDirection > flex_direction;
+    std::optional< JustifyContent > justify_content;
+    std::optional< AlignItems > align_items;
+    std::optional< FlexWrap > flex_wrap;
+
+    // `box-shadow` layers in declaration order; the first layer paints on top,
+    // as in CSS. `display: none` skips painting.
+    std::vector< BoxShadow > box_shadows;
 
     // Transitions and animations that apply to this node, in declaration order.
     std::vector< TransitionSpec > transitions;

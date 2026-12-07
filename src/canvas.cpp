@@ -144,6 +144,65 @@ Canvas::fillRoundedRect( const Rect& rect, double radius, Color color )
 }
 
 void
+Canvas::fillShadow( const Rect& rect,
+                    double radius,
+                    double offset_x,
+                    double offset_y,
+                    double blur,
+                    double spread,
+                    Color color )
+{
+    if ( color.alpha == 0 )
+    {
+        return;
+    }
+
+    const double scale = double( m_scale );
+    const Rect shadow { rect.x + offset_x - spread,
+                        rect.y + offset_y - spread,
+                        rect.width + spread * 2.0,
+                        rect.height + spread * 2.0 };
+    if ( shadow.width <= 0.0 || shadow.height <= 0.0 )
+    {
+        return;
+    }
+    const Rect scaled { shadow.x * scale, shadow.y * scale, shadow.width * scale, shadow.height * scale };
+    const double shadowRadius = std::max( 0.0, radius + spread ) * scale;
+    const double softness = std::max( 0.0, blur * scale * 0.5 );
+    const double padding = softness + 1.0;
+
+    const int x0 = std::max( 0, int( std::floor( scaled.x - padding ) ) );
+    const int y0 = std::max( 0, int( std::floor( scaled.y - padding ) ) );
+    const int x1 = std::min( m_width * m_scale, int( std::ceil( scaled.right() + padding ) ) );
+    const int y1 = std::min( m_height * m_scale, int( std::ceil( scaled.bottom() + padding ) ) );
+
+    for ( int y = y0; y < y1; ++y )
+    {
+        for ( int x = x0; x < x1; ++x )
+        {
+            const double distance = roundedRectDistance( x + 0.5, y + 0.5, scaled, shadowRadius );
+            double coverage = 0.0;
+            if ( softness <= 0.0 )
+            {
+                coverage = distance <= 0.0 ? 1.0 : 0.0;
+            }
+            else
+            {
+                const double t = std::clamp( 0.5 - distance / ( softness * 2.0 ), 0.0, 1.0 );
+                coverage = t * t * ( 3.0 - 2.0 * t );
+            }
+            if ( coverage <= 0.0 )
+            {
+                continue;
+            }
+            Color ink = color;
+            ink.alpha = std::uint8_t( std::clamp( std::lround( double( color.alpha ) * coverage ), 0L, 255L ) );
+            blend( x, y, ink );
+        }
+    }
+}
+
+void
 Canvas::strokeRoundedRect( const Rect& rect, double radius, double thickness, Color color )
 {
     if ( thickness <= 0 )

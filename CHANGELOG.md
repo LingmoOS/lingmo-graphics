@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.2.0
+
+- `@supports` blocks with `(property: value)` conditions joined by `and`/`or`
+  and negated with `not`, evaluated against the declarations the resolver
+  understands.
+- `@import` and `StyleSheet::parseFile()`: imports resolve relative to the
+  importing file, keep source order, and report cycles, missing files and
+  over-deep chains as `ImportFailed`. `ParseOptions::maxImportDepth` guards the
+  chain.
+- Box-model parsing into `ComputedStyle`: `padding`/`margin` shorthands and
+  longhands, `width`, `height`, `min-*`, `max-*`, `gap`, `display`,
+  `flex-direction`, `justify-content`, `align-items` and `flex-wrap`.
+  `display: none` now hides a widget subtree from `Widget::paint()`.
+- Reference widgets apply padding to their content box for captions, labels,
+  check-box text and text-field input.
+- `box-shadow` parsing (multiple layers, `inset`, colour, blur, spread) and
+  `Canvas::fillShadow()` soft rendering; Button and TextField paint their outer
+  shadows. Inset shadows are parsed but not painted, and `transform` and
+  pseudo-elements remain unsupported by design.
+- The theme validator uses `parseFile()`, so validated themes may use imports.
+- Version 0.2.0.
+
 ## 0.1.0
 
 - Independent, dependency-free style engine in the `Lingmo::render` namespace.

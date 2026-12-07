@@ -15,7 +15,9 @@ StyleNode tree ─────────────────────�
 
 - `StyleSheet::parse` turns text into rules. It never throws on malformed
   input: it returns the rules it understood plus a list of `ParseError`s with
-  line, column and a machine-readable code.
+  line, column and a machine-readable code. `StyleSheet::parseFile` does the
+  same and resolves `@import` relative to the file, tracking canonical paths to
+  stop cycles.
 - `Selector` is a compound selector (`Type.class#id:state`) with CSS
   specificity. Descendant combinators, attribute selectors and pseudo-elements
   are rejected with `UnsupportedSelector`.
@@ -35,6 +37,7 @@ Theme files are untrusted input. `ParseOptions` bounds the work:
 | `maxInputSize` | 4 MiB | `InputTooLarge` |
 | `maxRules` | 20,000 | `TooManyRules` |
 | `maxDeclarations` | 65,536 | `TooManyDeclarations` |
+| `maxImportDepth` | 16 | `ImportFailed` |
 
 Brace nesting deeper than 256 is rejected as an unterminated rule. Numbers
 must be finite; invalid values are ignored per declaration while the rest of
@@ -58,12 +61,15 @@ may inherit custom properties from it.
 The reference layer is a separate target and links FreeType and libpng:
 
 - `Canvas` rasterises at 3x supersampling and downsamples in `image()`,
-  providing anti-aliased rounded rectangles, strokes, lines and text.
+  providing anti-aliased rounded rectangles, strokes, lines, soft shadows and
+  text.
 - `TextEngine` rasterises UTF-8 with FreeType and falls back to a CJK face when
   the primary font lacks a glyph.
 - `Widget` and the controls map their state to `StyleNode` and paint their
-  computed style. Layout is explicit bounds; the engine intentionally does not
-  implement CSS layout.
+  computed style. `ComputedStyle` carries the parsed box model, but layout is
+  explicit bounds: the controls apply padding to their content box and honour
+  `display: none`, while margins, sizes and flex properties stay declarative
+  for hosts.
 
 ## Thread safety
 

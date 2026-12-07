@@ -45,6 +45,56 @@ radiusFor( const ComputedStyle& style, double height, double fontSizeValue, doub
     return fallback;
 }
 
+double
+edgeValue( const std::optional< Length >& length, double basis, double fontSizeValue )
+{
+    return length ? length->resolve( basis, fontSizeValue ) : 0.0;
+}
+
+// The content box after CSS padding, used for text placement.
+Rect
+contentRect( const Rect& rect, const ComputedStyle& style, double fontSizeValue )
+{
+    const double left = edgeValue( style.padding.left, rect.width, fontSizeValue );
+    const double right = edgeValue( style.padding.right, rect.width, fontSizeValue );
+    const double top = edgeValue( style.padding.top, rect.height, fontSizeValue );
+    const double bottom = edgeValue( style.padding.bottom, rect.height, fontSizeValue );
+    return { rect.x + left,
+             rect.y + top,
+             std::max( 0.0, rect.width - left - right ),
+             std::max( 0.0, rect.height - top - bottom ) };
+}
+
+void
+paintShadows( Canvas& canvas,
+              const Rect& rect,
+              double radius,
+              const ComputedStyle& style,
+              double fontSizeValue,
+              double opacity )
+{
+    // The first declared layer paints on top, so draw from the last one.
+    for ( auto it = style.box_shadows.rbegin(); it != style.box_shadows.rend(); ++it )
+    {
+        const BoxShadow& shadow = *it;
+        // Inset shadows need a clip; the reference canvas paints the outer
+        // layers only. The parsed inset flag is still available to hosts.
+        if ( shadow.inset )
+        {
+            continue;
+        }
+        Color color = shadow.color;
+        color.alpha = std::uint8_t( std::clamp( std::lround( double( color.alpha ) * opacity ), 0L, 255L ) );
+        canvas.fillShadow( rect,
+                           radius,
+                           shadow.offset_x.resolve( rect.width, fontSizeValue ),
+                           shadow.offset_y.resolve( rect.height, fontSizeValue ),
+                           shadow.blur.resolve( rect.height, fontSizeValue ),
+                           shadow.spread.resolve( rect.height, fontSizeValue ),
+                           color );
+    }
+}
+
 void
 drawCenteredText( Canvas& canvas, const Rect& rect, std::string_view text, double pixelSize, Color color, int weight )
 {
@@ -91,6 +141,7 @@ Button::paintSelf( Canvas& canvas ) const
     {
         background = withOpacity( background, *computed.opacity );
     }
+    paintShadows( canvas, rect, radius, computed, size, computed.opacity.value_or( 1.0 ) );
     canvas.fillRoundedRect( rect, radius, background );
 
     const double border = computed.border_width.value_or( 0 );
@@ -106,7 +157,7 @@ Button::paintSelf( Canvas& canvas ) const
     {
         ink = withOpacity( ink, *computed.opacity );
     }
-    drawCenteredText( canvas, rect, m_text, size, ink, weight );
+    drawCenteredText( canvas, contentRect( rect, computed, size ), m_text, size, ink, weight );
     paintFocusRing( canvas, rect, radius );
 }
 
@@ -140,9 +191,10 @@ Label::paintSelf( Canvas& canvas ) const
     {
         ink = withOpacity( ink, *computed.opacity );
     }
+    const Rect content = contentRect( rect, computed, size );
     const double ascent = canvas.ascent( size, weight );
     const double descent = canvas.descent( size, weight );
-    canvas.drawText( rect.x, rect.y + ( rect.height + ascent - descent ) / 2.0, m_text, size, ink, weight );
+    canvas.drawText( content.x, content.y + ( content.height + ascent - descent ) / 2.0, m_text, size, ink, weight );
 }
 
 CheckBox::CheckBox()
@@ -202,7 +254,11 @@ CheckBox::paintSelf( Canvas& canvas ) const
 
     if ( !m_text.empty() )
     {
-        const Rect textRect { box.right() + 8, rect.y, std::max( 0.0, rect.width - boxSize - 8 ), rect.height };
+        const double padLeft = edgeValue( computed.padding.left, rect.width, size );
+        const Rect textRect { box.right() + 8 + padLeft,
+                              rect.y,
+                              std::max( 0.0, rect.width - boxSize - 8 - padLeft ),
+                              rect.height };
         Color ink = hasState( "disabled" ) ? themeColor( "--disabled-text", { 0x9A, 0xA0, 0xA6 } )
                                            : computed.color.value_or( themeColor( "--text", { 0x1F, 0x23, 0x28 } ) );
         const double ascent = canvas.ascent( size, weight );
@@ -273,6 +329,7 @@ TextField::paintSelf( Canvas& canvas ) const
     const int weight = computed.font_weight.value_or( 400 );
     const double radius = radiusFor( computed, rect.height, size, themeLength( "--radius-medium", 8 ) );
 
+    paintShadows( canvas, rect, radius, computed, size, computed.opacity.value_or( 1.0 ) );
     canvas.fillRoundedRect(
         rect, radius, computed.background_color.value_or( themeColor( "--field-background", { 0xFF, 0xFF, 0xFF } ) ) );
     const double border = computed.border_width.value_or( 1 );
@@ -288,10 +345,12 @@ TextField::paintSelf( Canvas& canvas ) const
     {
         Color ink = empty ? themeColor( "--placeholder-text", { 0x8A, 0x90, 0x98 } )
                           : computed.color.value_or( themeColor( "--text", { 0x1F, 0x23, 0x28 } ) );
+        const Rect content = contentRect( rect, computed, size );
         const double ascent = canvas.ascent( size, weight );
         const double descent = canvas.descent( size, weight );
-        const double baseline = rect.y + ( rect.height + ascent - descent ) / 2.0;
-        canvas.drawText( rect.x + themeLength( "--field-padding", 10.0 ), baseline, text, size, ink, weight );
+        const double baseline = content.y + ( content.height + ascent - descent ) / 2.0;
+        const double textX = computed.padding.left ? content.x : rect.x + themeLength( "--field-padding", 10.0 );
+        canvas.drawText( textX, baseline, text, size, ink, weight );
     }
 
     paintFocusRing( canvas, rect, radius );

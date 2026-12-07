@@ -53,8 +53,10 @@ so ported themes using `[disabled]` keep working.
 Specificity is the sum of the compounds; each id counts 100, each
 class/state/attribute 10 and each type 1.
 
-Not supported: pseudo-elements. A rule that uses them is rejected and reported; the rest of
-the sheet still loads. At-rules are rejected except `@keyframes`.
+Not supported: pseudo-elements and `transform`. A rule that uses a
+pseudo-element is rejected and reported; the rest of the sheet still loads.
+`transform` is parsed as an unknown property and ignored rather than
+half-implemented, because the reference canvas has no transform stack.
 
 ## Animations
 
@@ -95,6 +97,15 @@ Specificity follows CSS: id > class/state > type; ties use source order.
 | `font-family` | string |
 | `font-weight` | `normal`, `bold`, `lighter`, `bolder`, 1–1000 |
 | `opacity` | 0–1 |
+| `padding`, `margin` | 1–4 lengths (`top`, `right`, `bottom`, `left` order) |
+| `padding-*`, `margin-*` | `top`, `right`, `bottom`, `left` longhands |
+| `width`, `height`, `min-width`, `min-height`, `max-width`, `max-height`, `gap` | length |
+| `display` | `block`, `inline`, `flex`, `inline-flex`, `none` |
+| `flex-direction` | `row`, `row-reverse`, `column`, `column-reverse` |
+| `justify-content` | `flex-start`/`start`, `flex-end`/`end`, `center`, `space-between`, `space-around`, `space-evenly` |
+| `align-items` | `stretch`, `flex-start`/`start`, `flex-end`/`end`, `center`, `baseline` |
+| `flex-wrap` | `nowrap`, `wrap`, `wrap-reverse` |
+| `box-shadow` | `[inset] x y [blur] [spread] [colour]`, comma separated |
 | `transition` | property, duration, delay and timing function, comma separated |
 | `transition-property`, `transition-duration`, `transition-delay`, `transition-timing-function` | longhands |
 | `animation` | name, duration, delay, iteration count, timing, direction, fill mode |
@@ -122,6 +133,65 @@ operand.
 
 Custom properties (`--name`) are allowed on any rule and inherit. `var()` is
 substituted inside a value, so `transition: all var(--duration) ease` works.
+
+## Box model and shadows
+
+`padding` insets the reference widgets' content box, so labels, button captions
+and text-field input move inside the declared edges. Percentage paddings resolve
+against the widget width (left/right) or height (top/bottom); `em`/`rem` resolve
+against the font size. Margins, explicit sizes and the flex container properties
+are exposed through `ComputedStyle` for hosts, but the reference tree keeps
+explicit widget bounds and does not reflow.
+
+`display: none` hides a widget and its subtree from `Widget::paint()`.
+
+`box-shadow` layers paint behind Button and TextField backgrounds. A layer is
+`[inset] offset-x offset-y [blur] [spread] [colour]`; when the colour is omitted
+a translucent black is used. The reference canvas paints outer shadows only;
+the `inset` flag is parsed and exposed but not rendered.
+
+```css
+Button.elevated {
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3), 0 1px 2px #00000033;
+    padding: 8px 20px;
+}
+
+TextField {
+    padding-left: var(--field-padding);
+}
+```
+
+## Conditional at-rules
+
+`@supports` evaluates `(property: value)` conditions against the declarations
+the resolver understands. Conditions may be combined with `and`/`or` and negated
+with `not`; unsupported properties and values (such as `display: grid`) are
+reported as not supported.
+
+```css
+@supports (display: flex) and (gap: 4px) {
+    Panel { display: flex; gap: 4px; }
+}
+
+@supports not (box-shadow: 0 0 0 #000) {
+    Button { border-width: 1px; }
+}
+```
+
+`@import` loads another sheet. It is resolved by
+`StyleSheet::parseFile()` relative to the importing file; a plain
+`StyleSheet::parse()` call reports `ImportFailed` because it has no base
+directory. Imported rules take the position of the import, as in CSS. Cycles,
+missing files and chains deeper than `ParseOptions::maxImportDepth` (16 by
+default) are reported as `ImportFailed`.
+
+```css
+@import "tokens.css";
+@import url("widgets.css");
+```
+
+The `lingmo-graphics-validate` tool uses `parseFile()`, so validated themes can
+split their tokens and widgets across files.
 
 ## Transitions
 

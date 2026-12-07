@@ -4,6 +4,7 @@
 #include "lingmo/graphics/resolver.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <limits>
@@ -50,7 +51,7 @@ orderedRules( const StyleSheet& sheet, const StyleNode& node, bool dark, bool re
     std::vector< std::pair< int, const Rule* > > matched;
     for ( const Rule& rule : sheet.rules() )
     {
-        if ( !rule.media.matches( dark, reduced_motion ) )
+        if ( !rule.supported || !rule.media.matches( dark, reduced_motion ) )
         {
             continue;
         }
@@ -478,6 +479,270 @@ struct TransitionBuilder
     }
 };
 
+bool
+applyEdgeLonghand( Edges& edges, std::string_view side, std::string_view value )
+{
+    const auto length = Length::parse( value );
+    if ( !length )
+    {
+        return false;
+    }
+    if ( side == "top" )
+    {
+        edges.top = *length;
+    }
+    else if ( side == "right" )
+    {
+        edges.right = *length;
+    }
+    else if ( side == "bottom" )
+    {
+        edges.bottom = *length;
+    }
+    else if ( side == "left" )
+    {
+        edges.left = *length;
+    }
+    else
+    {
+        return false;
+    }
+    return true;
+}
+
+// `padding` / `margin`: one to four lengths following the CSS shorthand order.
+bool
+applyEdgeShorthand( Edges& edges, std::string_view value )
+{
+    const std::vector< std::string_view > tokens = splitWhitespace( value );
+    if ( tokens.empty() || tokens.size() > 4 )
+    {
+        return false;
+    }
+    std::array< std::optional< Length >, 4 > lengths;
+    for ( std::size_t i = 0; i < tokens.size(); ++i )
+    {
+        lengths[ i ] = Length::parse( tokens[ i ] );
+        if ( !lengths[ i ] )
+        {
+            return false;
+        }
+    }
+
+    Edges result;
+    switch ( tokens.size() )
+    {
+    case 1:
+        result.top = result.right = result.bottom = result.left = lengths[ 0 ];
+        break;
+    case 2:
+        result.top = result.bottom = lengths[ 0 ];
+        result.right = result.left = lengths[ 1 ];
+        break;
+    case 3:
+        result.top = lengths[ 0 ];
+        result.right = result.left = lengths[ 1 ];
+        result.bottom = lengths[ 2 ];
+        break;
+    default:
+        result.top = lengths[ 0 ];
+        result.right = lengths[ 1 ];
+        result.bottom = lengths[ 2 ];
+        result.left = lengths[ 3 ];
+        break;
+    }
+    edges = result;
+    return true;
+}
+
+std::optional< Display >
+parseDisplay( std::string_view value )
+{
+    const std::string text = lowered( value );
+    if ( text == "block" )
+    {
+        return Display::Block;
+    }
+    if ( text == "inline" )
+    {
+        return Display::Inline;
+    }
+    if ( text == "flex" )
+    {
+        return Display::Flex;
+    }
+    if ( text == "inline-flex" )
+    {
+        return Display::InlineFlex;
+    }
+    if ( text == "none" )
+    {
+        return Display::None;
+    }
+    return std::nullopt;
+}
+
+std::optional< FlexDirection >
+parseFlexDirection( std::string_view value )
+{
+    const std::string text = lowered( value );
+    if ( text == "row" )
+    {
+        return FlexDirection::Row;
+    }
+    if ( text == "row-reverse" )
+    {
+        return FlexDirection::RowReverse;
+    }
+    if ( text == "column" )
+    {
+        return FlexDirection::Column;
+    }
+    if ( text == "column-reverse" )
+    {
+        return FlexDirection::ColumnReverse;
+    }
+    return std::nullopt;
+}
+
+std::optional< JustifyContent >
+parseJustifyContent( std::string_view value )
+{
+    const std::string text = lowered( value );
+    if ( text == "flex-start" || text == "start" )
+    {
+        return JustifyContent::FlexStart;
+    }
+    if ( text == "flex-end" || text == "end" )
+    {
+        return JustifyContent::FlexEnd;
+    }
+    if ( text == "center" )
+    {
+        return JustifyContent::Center;
+    }
+    if ( text == "space-between" )
+    {
+        return JustifyContent::SpaceBetween;
+    }
+    if ( text == "space-around" )
+    {
+        return JustifyContent::SpaceAround;
+    }
+    if ( text == "space-evenly" )
+    {
+        return JustifyContent::SpaceEvenly;
+    }
+    return std::nullopt;
+}
+
+std::optional< AlignItems >
+parseAlignItems( std::string_view value )
+{
+    const std::string text = lowered( value );
+    if ( text == "stretch" )
+    {
+        return AlignItems::Stretch;
+    }
+    if ( text == "flex-start" || text == "start" )
+    {
+        return AlignItems::FlexStart;
+    }
+    if ( text == "flex-end" || text == "end" )
+    {
+        return AlignItems::FlexEnd;
+    }
+    if ( text == "center" )
+    {
+        return AlignItems::Center;
+    }
+    if ( text == "baseline" )
+    {
+        return AlignItems::Baseline;
+    }
+    return std::nullopt;
+}
+
+std::optional< FlexWrap >
+parseFlexWrap( std::string_view value )
+{
+    const std::string text = lowered( value );
+    if ( text == "nowrap" )
+    {
+        return FlexWrap::NoWrap;
+    }
+    if ( text == "wrap" )
+    {
+        return FlexWrap::Wrap;
+    }
+    if ( text == "wrap-reverse" )
+    {
+        return FlexWrap::WrapReverse;
+    }
+    return std::nullopt;
+}
+
+// `box-shadow: [inset] <x> <y> [blur] [spread] <colour>`, comma separated.
+bool
+applyBoxShadow( std::vector< BoxShadow >& shadows, std::string_view value )
+{
+    const std::string_view text = trimmed( value );
+    if ( lowered( text ) == "none" )
+    {
+        shadows.clear();
+        return true;
+    }
+
+    std::vector< BoxShadow > parsed;
+    for ( const std::string_view part : splitCommas( text ) )
+    {
+        BoxShadow shadow;
+        std::vector< Length > lengths;
+        bool valid = true;
+        for ( const std::string_view token : splitWhitespace( part ) )
+        {
+            if ( lowered( token ) == "inset" )
+            {
+                shadow.inset = true;
+                continue;
+            }
+            if ( auto color = Color::parse( token ) )
+            {
+                shadow.color = *color;
+                continue;
+            }
+            if ( auto length = Length::parse( token ) )
+            {
+                lengths.push_back( *length );
+                continue;
+            }
+            valid = false;
+            break;
+        }
+        if ( !valid || lengths.size() < 2 || lengths.size() > 4 )
+        {
+            return false;
+        }
+        shadow.offset_x = lengths[ 0 ];
+        shadow.offset_y = lengths[ 1 ];
+        if ( lengths.size() >= 3 )
+        {
+            shadow.blur = lengths[ 2 ];
+        }
+        if ( lengths.size() == 4 )
+        {
+            shadow.spread = lengths[ 3 ];
+        }
+        parsed.push_back( shadow );
+    }
+    if ( parsed.empty() )
+    {
+        return false;
+    }
+    shadows = std::move( parsed );
+    return true;
+}
+
 // Applies one typed declaration. Returns false when the property is not a
 // typed property (transitions, animations and custom properties).
 bool
@@ -546,6 +811,110 @@ applyTypedProperty( ComputedStyle& style, const std::string& property, std::stri
         {
             style.opacity = std::clamp( *number, 0.0, 1.0 );
         }
+    }
+    else if ( property == "padding" )
+    {
+        applyEdgeShorthand( style.padding, value );
+    }
+    else if ( property == "margin" )
+    {
+        applyEdgeShorthand( style.margin, value );
+    }
+    else if ( property.rfind( "padding-", 0 ) == 0 )
+    {
+        applyEdgeLonghand( style.padding, property.substr( 8 ), value );
+    }
+    else if ( property.rfind( "margin-", 0 ) == 0 )
+    {
+        applyEdgeLonghand( style.margin, property.substr( 7 ), value );
+    }
+    else if ( property == "width" )
+    {
+        if ( auto length = Length::parse( value ) )
+        {
+            style.width = *length;
+        }
+    }
+    else if ( property == "height" )
+    {
+        if ( auto length = Length::parse( value ) )
+        {
+            style.height = *length;
+        }
+    }
+    else if ( property == "min-width" )
+    {
+        if ( auto length = Length::parse( value ) )
+        {
+            style.min_width = *length;
+        }
+    }
+    else if ( property == "min-height" )
+    {
+        if ( auto length = Length::parse( value ) )
+        {
+            style.min_height = *length;
+        }
+    }
+    else if ( property == "max-width" )
+    {
+        if ( auto length = Length::parse( value ) )
+        {
+            style.max_width = *length;
+        }
+    }
+    else if ( property == "max-height" )
+    {
+        if ( auto length = Length::parse( value ) )
+        {
+            style.max_height = *length;
+        }
+    }
+    else if ( property == "gap" )
+    {
+        if ( auto length = Length::parse( value ) )
+        {
+            style.gap = *length;
+        }
+    }
+    else if ( property == "display" )
+    {
+        if ( auto display = parseDisplay( value ) )
+        {
+            style.display = *display;
+        }
+    }
+    else if ( property == "flex-direction" )
+    {
+        if ( auto direction = parseFlexDirection( value ) )
+        {
+            style.flex_direction = *direction;
+        }
+    }
+    else if ( property == "justify-content" )
+    {
+        if ( auto justify = parseJustifyContent( value ) )
+        {
+            style.justify_content = *justify;
+        }
+    }
+    else if ( property == "align-items" )
+    {
+        if ( auto align = parseAlignItems( value ) )
+        {
+            style.align_items = *align;
+        }
+    }
+    else if ( property == "flex-wrap" )
+    {
+        if ( auto wrap = parseFlexWrap( value ) )
+        {
+            style.flex_wrap = *wrap;
+        }
+    }
+    else if ( property == "box-shadow" )
+    {
+        applyBoxShadow( style.box_shadows, value );
     }
     else
     {

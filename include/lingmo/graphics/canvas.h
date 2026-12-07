@@ -37,6 +37,15 @@ public:
     void clear( Color color );
     void fillRect( const Rect& rect, Color color );
     void fillRoundedRect( const Rect& rect, double radius, Color color );
+    // A soft drop shadow behind `rect`: the shape is offset, expanded by
+    // `spread` and faded over `blur` pixels.
+    void fillShadow( const Rect& rect,
+                     double radius,
+                     double offset_x,
+                     double offset_y,
+                     double blur,
+                     double spread,
+                     Color color );
     void strokeRoundedRect( const Rect& rect, double radius, double thickness, Color color );
     void drawLine( double x1, double y1, double x2, double y2, double thickness, Color color );
     void drawText( double x, double baseline, std::string_view text, double pixelSize, Color color, int weight = 400 );
