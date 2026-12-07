@@ -1,0 +1,227 @@
+// SPDX-FileCopyrightText: 2026 LingmoOS Contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "lingmo/graphics/controls.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <utility>
+
+#include "lingmo/graphics/canvas.h"
+#include "lingmo/graphics/style_context.h"
+
+namespace Lingmo::render {
+
+namespace {
+
+Color withOpacity(Color color, double opacity)
+{
+    color.alpha = std::uint8_t(std::clamp(double(color.alpha) * opacity, 0.0, 255.0));
+    return color;
+}
+
+double radiusFor(const ComputedStyle &style, double height, double fontSizeValue, double fallback)
+{
+    if (style.border_radius)
+        return style.border_radius->resolve(height, fontSizeValue);
+    return fallback;
+}
+
+void drawCenteredText(Canvas &canvas, const Rect &rect, std::string_view text, double pixelSize, Color color,
+                      int weight)
+{
+    if (text.empty())
+        return;
+    const double width = canvas.measureText(text, pixelSize, weight);
+    const double ascent = canvas.ascent(pixelSize, weight);
+    const double descent = canvas.descent(pixelSize, weight);
+    const double baseline = rect.y + (rect.height + ascent - descent) / 2.0;
+    canvas.drawText(rect.x + (rect.width - width) / 2.0, baseline, text, pixelSize, color, weight);
+}
+
+} // namespace
+
+Button::Button()
+{
+    setStyleType("Button");
+}
+
+void Button::setText(std::string text)
+{
+    m_text = std::move(text);
+}
+
+void Button::paintSelf(Canvas &canvas) const
+{
+    const Rect rect = bounds();
+    const ComputedStyle &computed = style();
+    const double size = fontSize();
+    const int weight = computed.font_weight.value_or(400);
+    const bool disabled = hasState("disabled");
+
+    const double radius = radiusFor(computed, rect.height, size, themeLength("--radius-medium", 8));
+    Color background = computed.background_color.value_or(themeColor("--button-background", {0xE8, 0xEA, 0xED}));
+    if (disabled)
+        background = withOpacity(background, 0.5);
+    if (computed.opacity)
+        background = withOpacity(background, *computed.opacity);
+    canvas.fillRoundedRect(rect, radius, background);
+
+    const double border = computed.border_width.value_or(0);
+    if (border > 0)
+        canvas.strokeRoundedRect(rect, radius, border,
+                                 computed.border_color.value_or(themeColor("--border", {0xD7, 0xDB, 0xE0})));
+
+    Color ink = disabled ? themeColor("--disabled-text", {0x9A, 0xA0, 0xA6})
+                         : computed.color.value_or(themeColor("--text", {0x1F, 0x23, 0x28}));
+    if (computed.opacity)
+        ink = withOpacity(ink, *computed.opacity);
+    drawCenteredText(canvas, rect, m_text, size, ink, weight);
+}
+
+Label::Label()
+{
+    setStyleType("Label");
+}
+
+void Label::setText(std::string text)
+{
+    m_text = std::move(text);
+}
+
+void Label::paintSelf(Canvas &canvas) const
+{
+    const Rect rect = bounds();
+    const ComputedStyle &computed = style();
+    const double size = fontSize();
+    const int weight = computed.font_weight.value_or(400);
+
+    if (computed.background_color) {
+        const double radius = radiusFor(computed, rect.height, size, 0);
+        canvas.fillRoundedRect(rect, radius, *computed.background_color);
+    }
+
+    Color ink = computed.color.value_or(themeColor("--text", {0x1F, 0x23, 0x28}));
+    if (computed.opacity)
+        ink = withOpacity(ink, *computed.opacity);
+    const double ascent = canvas.ascent(size, weight);
+    const double descent = canvas.descent(size, weight);
+    canvas.drawText(rect.x, rect.y + (rect.height + ascent - descent) / 2.0, m_text, size, ink, weight);
+}
+
+CheckBox::CheckBox()
+{
+    setStyleType("CheckBox");
+}
+
+void CheckBox::setText(std::string text)
+{
+    m_text = std::move(text);
+}
+
+void CheckBox::paintSelf(Canvas &canvas) const
+{
+    const Rect rect = bounds();
+    const ComputedStyle &computed = style();
+    const double size = fontSize();
+    const int weight = computed.font_weight.value_or(400);
+    const bool checked = hasState("checked");
+
+    const double boxSize = std::min({rect.height, rect.width, 22.0});
+    const Rect box {rect.x, rect.y + (rect.height - boxSize) / 2.0, boxSize, boxSize};
+    const double radius = radiusFor(computed, boxSize, size, boxSize * 0.24);
+
+    Color background = computed.background_color.value_or(themeColor("--field-background", {0xFF, 0xFF, 0xFF}));
+    if (checked)
+        background = themeColor("--highlight", {0x3B, 0x82, 0xF6});
+    canvas.fillRoundedRect(box, radius, background);
+
+    if (!checked) {
+        canvas.strokeRoundedRect(box, radius, 1.0, themeColor("--border", {0xD7, 0xDB, 0xE0}));
+    } else {
+        const Color ink = themeColor("--highlighted-text", {0xFF, 0xFF, 0xFF});
+        const double thickness = std::max(2.0, boxSize * 0.11);
+        canvas.drawLine(box.x + boxSize * 0.22, box.y + boxSize * 0.52, box.x + boxSize * 0.42,
+                        box.y + boxSize * 0.72, thickness, ink);
+        canvas.drawLine(box.x + boxSize * 0.42, box.y + boxSize * 0.72, box.x + boxSize * 0.78,
+                        box.y + boxSize * 0.30, thickness, ink);
+    }
+
+    if (!m_text.empty()) {
+        const Rect textRect {box.right() + 8, rect.y, std::max(0.0, rect.width - boxSize - 8), rect.height};
+        Color ink = computed.color.value_or(themeColor("--text", {0x1F, 0x23, 0x28}));
+        const double ascent = canvas.ascent(size, weight);
+        const double descent = canvas.descent(size, weight);
+        canvas.drawText(textRect.x, textRect.y + (textRect.height + ascent - descent) / 2.0, m_text, size, ink,
+                        weight);
+    }
+}
+
+Switch::Switch()
+{
+    setStyleType("Switch");
+}
+
+void Switch::paintSelf(Canvas &canvas) const
+{
+    const Rect rect = bounds();
+    const bool checked = hasState("checked");
+    const double trackHeight = std::min(rect.height, 24.0);
+    const double trackWidth = std::min(rect.width, 44.0);
+    const Rect track {rect.x, rect.y + (rect.height - trackHeight) / 2.0, trackWidth, trackHeight};
+
+    const Color trackColor = checked ? themeColor("--highlight", {0x3B, 0x82, 0xF6})
+                                     : themeColor("--switch-track", {0xC9, 0xCE, 0xD5});
+    canvas.fillRoundedRect(track, trackHeight / 2.0, trackColor);
+
+    const double handleSize = trackHeight - 4.0;
+    const double handleX = checked ? track.right() - 2.0 - handleSize : track.x + 2.0;
+    const Rect handle {handleX, track.y + 2.0, handleSize, handleSize};
+    canvas.fillRoundedRect(handle, handleSize / 2.0, themeColor("--switch-handle", {0xFF, 0xFF, 0xFF}));
+}
+
+TextField::TextField()
+{
+    setStyleType("TextField");
+}
+
+void TextField::setText(std::string text)
+{
+    m_text = std::move(text);
+}
+
+void TextField::setPlaceholder(std::string placeholder)
+{
+    m_placeholder = std::move(placeholder);
+}
+
+void TextField::paintSelf(Canvas &canvas) const
+{
+    const Rect rect = bounds();
+    const ComputedStyle &computed = style();
+    const double size = fontSize();
+    const int weight = computed.font_weight.value_or(400);
+    const double radius = radiusFor(computed, rect.height, size, themeLength("--radius-medium", 8));
+
+    canvas.fillRoundedRect(rect, radius,
+                           computed.background_color.value_or(themeColor("--field-background", {0xFF, 0xFF, 0xFF})));
+    const double border = computed.border_width.value_or(1);
+    if (border > 0)
+        canvas.strokeRoundedRect(rect, radius, border,
+                                 computed.border_color.value_or(themeColor("--border", {0xD7, 0xDB, 0xE0})));
+
+    const bool empty = m_text.empty();
+    const std::string_view text = empty ? std::string_view(m_placeholder) : std::string_view(m_text);
+    if (text.empty())
+        return;
+
+    Color ink = empty ? themeColor("--placeholder-text", {0x8A, 0x90, 0x98})
+                      : computed.color.value_or(themeColor("--text", {0x1F, 0x23, 0x28}));
+    const double ascent = canvas.ascent(size, weight);
+    const double descent = canvas.descent(size, weight);
+    const double baseline = rect.y + (rect.height + ascent - descent) / 2.0;
+    canvas.drawText(rect.x + 10, baseline, text, size, ink, weight);
+}
+
+} // namespace Lingmo::render

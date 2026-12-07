@@ -1,0 +1,195 @@
+// SPDX-FileCopyrightText: 2026 LingmoOS Contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include <gtest/gtest.h>
+
+#include "lingmo/graphics/color.h"
+#include "lingmo/graphics/length.h"
+#include "lingmo/graphics/resolver.h"
+#include "lingmo/graphics/style_sheet.h"
+#include "lingmo/graphics/theme.h"
+
+namespace render = Lingmo::render;
+
+namespace {
+
+const char *const kTheme = R"theme(
+/* A small theme used by the tests. */
+:root {
+    --background: #ffffff;
+    --accent: #3366ff;
+    --radius: 10px;
+    --font-size: 14px;
+}
+
+:root.dark {
+    --background: #101112;
+}
+
+Button {
+    background-color: var(--background);
+    border-radius: var(--radius);
+    color: #000000;
+}
+
+Button:hover {
+    background-color: #ff0000;
+}
+
+.primary {
+    background-color: #00ff00;
+}
+
+#save {
+    background-color: #0000ff;
+}
+
+Button.primary:disabled {
+    color: var(--missing, #abcdef);
+}
+
+.first {
+    color: #111111;
+}
+
+.second {
+    color: #222222;
+}
+)theme";
+
+render::StyleNode button()
+{
+    render::StyleNode node;
+    node.type = "Button";
+    return node;
+}
+
+} // namespace
+
+TEST(StyleSheetTest, ParsesRulesCommentsAndDeclarations)
+{
+    const render::ParseResult parsed = render::StyleSheet::parse(kTheme);
+    ASSERT_TRUE(parsed.ok()) << parsed.errors.front().message;
+    EXPECT_EQ(9u, parsed.sheet.rules().size());
+    EXPECT_EQ(4u, parsed.sheet.rules()[0].declarations.size());
+    EXPECT_EQ("--background", parsed.sheet.rules()[0].declarations[0].property);
+    EXPECT_EQ("#ffffff", parsed.sheet.rules()[0].declarations[0].value);
+}
+
+TEST(StyleSheetTest, ReportsErrorsAndKeepsGoodRules)
+{
+    const render::ParseResult parsed = render::StyleSheet::parse(
+            "Button { color: }\n"
+            "@media screen { Button { color: #fff; } }\n"
+            "Label { color: #123456; }\n");
+    EXPECT_FALSE(parsed.ok());
+    ASSERT_EQ(1u, parsed.sheet.rules().size());
+    EXPECT_EQ("Label", parsed.sheet.rules()[0].selectors[0].type());
+}
+
+TEST(StyleSheetTest, RejectsCombinatorsAndAttributeSelectors)
+{
+    const render::ParseResult parsed = render::StyleSheet::parse(
+            "Button Label { color: #fff; }\n"
+            "Button[disabled] { color: #fff; }\n");
+    EXPECT_FALSE(parsed.ok());
+    EXPECT_TRUE(parsed.sheet.empty());
+}
+
+TEST(SelectorTest, SpecificityAndStates)
+{
+    const auto selector = render::Selector::parse("Button.primary#save:hover");
+    ASSERT_TRUE(selector);
+    EXPECT_EQ(121, selector->specificity());
+
+    render::StyleNode node;
+    node.type = "Button";
+    node.id = "save";
+    node.classes = {"primary"};
+    node.states = {"hover"};
+    EXPECT_TRUE(selector->matches(node));
+
+    node.states.clear();
+    EXPECT_FALSE(selector->matches(node));
+}
+
+TEST(ResolverTest, CascadesBySpecificityAndSourceOrder)
+{
+    const render::ParseResult parsed = render::StyleSheet::parse(kTheme);
+    ASSERT_TRUE(parsed.ok());
+    const render::StyleResolver resolver(parsed.sheet, render::StyleNode::root());
+
+    const auto plain = resolver.compute(button());
+    ASSERT_TRUE(plain.background_color);
+    EXPECT_EQ(render::Color::parse("#ffffff")->argb(), plain.background_color->argb());
+    ASSERT_TRUE(plain.border_radius);
+    EXPECT_DOUBLE_EQ(10, plain.border_radius->value);
+
+    auto hovered = button();
+    hovered.states = {"hover"};
+    EXPECT_EQ(render::Color::parse("#ff0000")->argb(), resolver.compute(hovered).background_color->argb());
+
+    auto primary = button();
+    primary.classes = {"primary"};
+    EXPECT_EQ(render::Color::parse("#00ff00")->argb(), resolver.compute(primary).background_color->argb());
+
+    auto saved = primary;
+    saved.id = "save";
+    EXPECT_EQ(render::Color::parse("#0000ff")->argb(), resolver.compute(saved).background_color->argb());
+
+    render::StyleNode both;
+    both.classes = {"first", "second"};
+    EXPECT_EQ(render::Color::parse("#222222")->argb(), resolver.compute(both).color->argb());
+}
+
+TEST(ResolverTest, VariablesFallBackAndDarkRoot)
+{
+    const render::ParseResult parsed = render::StyleSheet::parse(kTheme);
+    ASSERT_TRUE(parsed.ok());
+
+    const render::StyleResolver light(parsed.sheet, render::StyleNode::root(false));
+    EXPECT_EQ("#ffffff", light.variable("--background"));
+
+    const render::StyleResolver dark(parsed.sheet, render::StyleNode::root(true));
+    EXPECT_EQ("#101112", dark.variable("--background"));
+
+    render::StyleNode disabled;
+    disabled.type = "Button";
+    disabled.classes = {"primary"};
+    disabled.states = {"disabled"};
+    const auto style = dark.compute(disabled);
+    ASSERT_TRUE(style.color);
+    EXPECT_EQ(render::Color::parse("#abcdef")->argb(), style.color->argb());
+}
+
+TEST(ResolverTest, VariableCyclesDoNotLoop)
+{
+    const auto parsed = render::StyleSheet::parse(":root { --a: var(--b); --b: var(--a); }\n");
+    ASSERT_TRUE(parsed.ok());
+    const render::StyleResolver resolver(parsed.sheet, render::StyleNode::root());
+    EXPECT_TRUE(resolver.variable("--a").has_value());
+    EXPECT_TRUE(resolver.variable("--b").has_value());
+}
+
+TEST(ThemeTest, ProvidesTypedAccess)
+{
+    const auto parsed = render::StyleSheet::parse(kTheme);
+    ASSERT_TRUE(parsed.ok());
+
+    const render::Theme theme = render::Theme::fromStyleSheet(parsed.sheet, true);
+    EXPECT_EQ(render::Color::parse("#101112")->argb(), theme.color("--background")->argb());
+    EXPECT_DOUBLE_EQ(10, theme.length("--radius")->value);
+    EXPECT_DOUBLE_EQ(14, theme.length("--font-size")->value);
+    EXPECT_FALSE(theme.color("--unknown"));
+}
+
+TEST(ValueTest, ParsesColoursAndLengths)
+{
+    EXPECT_EQ(render::Color::parse("#abc")->argb(), render::Color::parse("rgb(170, 187, 204)")->argb());
+    EXPECT_EQ(0x80FFFFFFu, render::Color::parse("#ffffff80")->argb());
+    EXPECT_FALSE(render::Color::parse("#12"));
+
+    EXPECT_DOUBLE_EQ(12, render::Length::parse("12px")->value);
+    EXPECT_EQ(render::Length::Unit::Percent, render::Length::parse("50%")->unit);
+    EXPECT_FALSE(render::Length::parse("12pt"));
+}

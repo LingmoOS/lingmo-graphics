@@ -1,0 +1,231 @@
+// SPDX-FileCopyrightText: 2026 LingmoOS Contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "lingmo/graphics/canvas.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
+#include "text_engine.h"
+
+namespace Lingmo::render {
+
+namespace {
+
+double roundedRectDistance(double px, double py, const Rect &rect, double radius)
+{
+    const double halfWidth = rect.width / 2.0;
+    const double halfHeight = rect.height / 2.0;
+    radius = std::clamp(radius, 0.0, std::min(halfWidth, halfHeight));
+    const double centerX = rect.x + halfWidth;
+    const double centerY = rect.y + halfHeight;
+
+    const double qx = std::abs(px - centerX) - (halfWidth - radius);
+    const double qy = std::abs(py - centerY) - (halfHeight - radius);
+    const double outside = std::hypot(std::max(qx, 0.0), std::max(qy, 0.0));
+    const double inside = std::min(std::max(qx, qy), 0.0);
+    return outside + inside - radius;
+}
+
+double segmentDistance(double px, double py, double x1, double y1, double x2, double y2)
+{
+    const double dx = x2 - x1;
+    const double dy = y2 - y1;
+    const double lengthSquared = dx * dx + dy * dy;
+    if (lengthSquared <= 0)
+        return std::hypot(px - x1, py - y1);
+    const double t = std::clamp(((px - x1) * dx + (py - y1) * dy) / lengthSquared, 0.0, 1.0);
+    return std::hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+
+} // namespace
+
+Canvas::Canvas(int width, int height, int supersample)
+    : m_width(std::max(0, width))
+    , m_height(std::max(0, height))
+    , m_scale(std::clamp(supersample, 1, 8))
+{
+    m_pixels.assign(std::size_t(m_width) * std::size_t(m_height) * std::size_t(m_scale) * std::size_t(m_scale), 0);
+    m_text = std::make_unique<TextEngine>();
+}
+
+Canvas::~Canvas() = default;
+
+void Canvas::clear(Color color)
+{
+    std::fill(m_pixels.begin(), m_pixels.end(), color.argb());
+}
+
+void Canvas::blend(int x, int y, Color color)
+{
+    const int width = m_width * m_scale;
+    const int height = m_height * m_scale;
+    if (x < 0 || y < 0 || x >= width || y >= height || color.alpha == 0)
+        return;
+
+    std::uint32_t &destination = m_pixels[std::size_t(y) * std::size_t(width) + std::size_t(x)];
+    const double sourceAlpha = double(color.alpha) / 255.0;
+    const double destinationAlpha = double(destination >> 24) / 255.0;
+    const double alpha = sourceAlpha + destinationAlpha * (1.0 - sourceAlpha);
+    if (alpha <= 0.0) {
+        destination = 0;
+        return;
+    }
+
+    const auto mix = [&](std::uint8_t source, std::uint8_t target) {
+        const double value = (double(source) * sourceAlpha
+                              + double(target) * destinationAlpha * (1.0 - sourceAlpha))
+                / alpha;
+        return static_cast<std::uint8_t>(std::clamp(value, 0.0, 255.0));
+    };
+
+    destination = (std::uint32_t(std::uint8_t(std::lround(alpha * 255.0))) << 24)
+            | (std::uint32_t(mix(color.red, std::uint8_t(destination >> 16))) << 16)
+            | (std::uint32_t(mix(color.green, std::uint8_t(destination >> 8))) << 8)
+            | std::uint32_t(mix(color.blue, std::uint8_t(destination)));
+}
+
+void Canvas::fillRect(const Rect &rect, Color color)
+{
+    const double scale = double(m_scale);
+    const int x0 = std::max(0, int(std::floor(rect.x * scale)));
+    const int y0 = std::max(0, int(std::floor(rect.y * scale)));
+    const int x1 = std::min(m_width * m_scale, int(std::ceil(rect.right() * scale)));
+    const int y1 = std::min(m_height * m_scale, int(std::ceil(rect.bottom() * scale)));
+    for (int y = y0; y < y1; ++y) {
+        for (int x = x0; x < x1; ++x)
+            blend(x, y, color);
+    }
+}
+
+void Canvas::fillRoundedRect(const Rect &rect, double radius, Color color)
+{
+    const double scale = double(m_scale);
+    Rect scaled {rect.x * scale, rect.y * scale, rect.width * scale, rect.height * scale};
+    const int x0 = std::max(0, int(std::floor(scaled.x)) - 1);
+    const int y0 = std::max(0, int(std::floor(scaled.y)) - 1);
+    const int x1 = std::min(m_width * m_scale, int(std::ceil(scaled.right())) + 1);
+    const int y1 = std::min(m_height * m_scale, int(std::ceil(scaled.bottom())) + 1);
+    for (int y = y0; y < y1; ++y) {
+        for (int x = x0; x < x1; ++x) {
+            if (roundedRectDistance(x + 0.5, y + 0.5, scaled, radius * scale) <= 0)
+                blend(x, y, color);
+        }
+    }
+}
+
+void Canvas::strokeRoundedRect(const Rect &rect, double radius, double thickness, Color color)
+{
+    if (thickness <= 0)
+        return;
+    const double scale = double(m_scale);
+    Rect scaled {rect.x * scale, rect.y * scale, rect.width * scale, rect.height * scale};
+    const double half = thickness * scale / 2.0;
+    const int x0 = std::max(0, int(std::floor(scaled.x - half)) - 1);
+    const int y0 = std::max(0, int(std::floor(scaled.y - half)) - 1);
+    const int x1 = std::min(m_width * m_scale, int(std::ceil(scaled.right() + half)) + 1);
+    const int y1 = std::min(m_height * m_scale, int(std::ceil(scaled.bottom() + half)) + 1);
+    for (int y = y0; y < y1; ++y) {
+        for (int x = x0; x < x1; ++x) {
+            if (std::abs(roundedRectDistance(x + 0.5, y + 0.5, scaled, radius * scale)) <= half)
+                blend(x, y, color);
+        }
+    }
+}
+
+void Canvas::drawLine(double x1, double y1, double x2, double y2, double thickness, Color color)
+{
+    if (thickness <= 0)
+        return;
+    const double scale = double(m_scale);
+    const double startX = x1 * scale;
+    const double startY = y1 * scale;
+    const double endX = x2 * scale;
+    const double endY = y2 * scale;
+    const double half = thickness * scale / 2.0;
+
+    const int left = std::max(0, int(std::floor(std::min(startX, endX) - half)) - 1);
+    const int top = std::max(0, int(std::floor(std::min(startY, endY) - half)) - 1);
+    const int right = std::min(m_width * m_scale, int(std::ceil(std::max(startX, endX) + half)) + 1);
+    const int bottom = std::min(m_height * m_scale, int(std::ceil(std::max(startY, endY) + half)) + 1);
+    for (int y = top; y < bottom; ++y) {
+        for (int x = left; x < right; ++x) {
+            if (segmentDistance(x + 0.5, y + 0.5, startX, startY, endX, endY) <= half)
+                blend(x, y, color);
+        }
+    }
+}
+
+void Canvas::drawText(double x, double baseline, std::string_view text, double pixelSize, Color color, int weight)
+{
+    if (!m_text || text.empty())
+        return;
+    m_text->rasterize(text, pixelSize, weight, m_scale, x, baseline,
+                      [&](int glyphX, int glyphY, const std::uint8_t *bitmap, int pitch, int width, int height) {
+                          for (int row = 0; row < height; ++row) {
+                              for (int column = 0; column < width; ++column) {
+                                  const std::uint8_t coverage = bitmap[row * pitch + column];
+                                  if (coverage == 0)
+                                      continue;
+                                  Color ink = color;
+                                  ink.alpha = std::uint8_t((unsigned(color.alpha) * coverage) / 255);
+                                  blend(glyphX + column, glyphY + row, ink);
+                              }
+                          }
+                      });
+}
+
+double Canvas::measureText(std::string_view text, double pixelSize, int weight) const
+{
+    if (!m_text || text.empty())
+        return 0;
+    return m_text->measure(text, pixelSize, weight, m_scale);
+}
+
+double Canvas::ascent(double pixelSize, int weight) const
+{
+    if (!m_text)
+        return pixelSize * 0.8;
+    return m_text->ascent(pixelSize, weight, m_scale);
+}
+
+double Canvas::descent(double pixelSize, int weight) const
+{
+    if (!m_text)
+        return pixelSize * 0.2;
+    return m_text->descent(pixelSize, weight, m_scale);
+}
+
+Image Canvas::image() const
+{
+    Image result(m_width, m_height);
+    const int scale = m_scale;
+    const int stride = m_width * scale;
+    for (int y = 0; y < m_height; ++y) {
+        for (int x = 0; x < m_width; ++x) {
+            std::uint64_t red = 0;
+            std::uint64_t green = 0;
+            std::uint64_t blue = 0;
+            std::uint64_t alpha = 0;
+            for (int dy = 0; dy < scale; ++dy) {
+                for (int dx = 0; dx < scale; ++dx) {
+                    const std::uint32_t value =
+                            m_pixels[std::size_t(y * scale + dy) * std::size_t(stride)
+                                     + std::size_t(x * scale + dx)];
+                    alpha += value >> 24;
+                    red += (value >> 16) & 0xFF;
+                    green += (value >> 8) & 0xFF;
+                    blue += value & 0xFF;
+                }
+            }
+            const std::uint64_t samples = std::uint64_t(scale) * std::uint64_t(scale);
+            result.m_pixels[std::size_t(y) * std::size_t(m_width) + std::size_t(x)] =
+                    (std::uint32_t(alpha / samples) << 24) | (std::uint32_t(red / samples) << 16)
+                    | (std::uint32_t(green / samples) << 8) | std::uint32_t(blue / samples);
+        }
+    }
+    return result;
+}
+
+} // namespace Lingmo::render
