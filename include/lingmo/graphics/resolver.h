@@ -12,23 +12,24 @@
 #include "lingmo/graphics/style_node.h"
 #include "lingmo/graphics/style_sheet.h"
 
-namespace Lingmo::render {
+namespace Lingmo::render
+{
 
 // Resolves rules for nodes below one root. Theme variables come from rules
 // matching the root node (:root and :root.dark).
 class StyleResolver
 {
 public:
-    StyleResolver(const StyleSheet &sheet, const StyleNode &root);
+    StyleResolver( const StyleSheet& sheet, const StyleNode& root );
 
-    ComputedStyle compute(const StyleNode &node) const;
+    ComputedStyle compute( const StyleNode& node ) const;
 
-    std::optional<std::string> variable(std::string_view name) const;
-    const std::map<std::string, std::string> &variables() const { return m_variables; }
+    std::optional< std::string > variable( std::string_view name ) const;
+    const std::map< std::string, std::string >& variables() const { return m_variables; }
 
 private:
-    const StyleSheet *m_sheet = nullptr;
-    std::map<std::string, std::string> m_variables;
+    const StyleSheet* m_sheet = nullptr;
+    std::map< std::string, std::string > m_variables;
 };
 
-} // namespace Lingmo::render
+}  // namespace Lingmo::render

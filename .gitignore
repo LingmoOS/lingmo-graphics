@@ -4,3 +4,10 @@ build-*/
 compile_commands.json
 *.png
 *.ppm
+obj-*/
+debian/.debhelper/
+debian/debhelper-build-stamp
+debian/files
+debian/*.substvars
+debian/lingmo-graphics*/
+debian/tmp/

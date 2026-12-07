@@ -4,8 +4,10 @@
 @PACKAGE_INIT@
 
 include(CMakeFindDependencyMacro)
-find_dependency(Freetype)
-find_dependency(PNG)
+if (@LINGMO_GRAPHICS_BUILD_REFERENCE@)
+    find_dependency(Freetype)
+    find_dependency(PNG)
+endif ()
 
 include("${CMAKE_CURRENT_LIST_DIR}/LingmoGraphicsTargets.cmake")
 

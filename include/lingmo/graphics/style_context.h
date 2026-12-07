@@ -10,18 +10,23 @@
 #include "lingmo/graphics/style_sheet.h"
 #include "lingmo/graphics/theme.h"
 
-namespace Lingmo::render {
+namespace Lingmo::render
+{
 
 // Keeps a style sheet, its resolver and its theme alive together. Widgets use
 // one context and never re-parse a sheet themselves.
 class StyleContext
 {
 public:
-    explicit StyleContext(const StyleSheet &sheet, bool dark = false);
+    explicit StyleContext( const StyleSheet& sheet, bool dark = false );
 
-    const StyleSheet &sheet() const { return m_sheet; }
-    const Theme &theme() const { return m_theme; }
-    const StyleResolver &resolver() const { return *m_resolver; }
+    const StyleSheet& sheet() const { return m_sheet; }
+    const Theme& theme() const { return m_theme; }
+    const StyleResolver& resolver() const { return *m_resolver; }
+
+    // Replaces the sheet, for example after a theme file changed. Widgets bound
+    // to this context pick up the new styles on their next paint.
+    void setSheet( const StyleSheet& sheet, bool dark = false );
 
     // Changes when the theme is rebuilt; widgets key their style cache on it.
     std::uint64_t generation() const { return m_generation; }
@@ -29,8 +34,8 @@ public:
 private:
     StyleSheet m_sheet;
     Theme m_theme;
-    std::unique_ptr<StyleResolver> m_resolver;
-    std::uint64_t m_generation = 1;
+    std::unique_ptr< StyleResolver > m_resolver;
+    std::uint64_t m_generation = 0;
 };
 
-} // namespace Lingmo::render
+}  // namespace Lingmo::render

@@ -7,7 +7,8 @@
 #include <optional>
 #include <string_view>
 
-namespace Lingmo::render {
+namespace Lingmo::render
+{
 
 // An 8-bit straight-alpha colour.
 struct Color
@@ -18,11 +19,11 @@ struct Color
     std::uint8_t alpha = 255;
 
     // Parses #rgb, #rgba, #rrggbb, #rrggbbaa, rgb() and rgba().
-    static std::optional<Color> parse(std::string_view text);
+    static std::optional< Color > parse( std::string_view text );
 
     std::uint32_t argb() const;
 
-    bool operator==(const Color &) const = default;
+    bool operator==( const Color& ) const = default;
 };
 
-} // namespace Lingmo::render
+}  // namespace Lingmo::render

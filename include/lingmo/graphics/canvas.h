@@ -11,7 +11,8 @@
 #include "lingmo/graphics/image.h"
 #include "lingmo/graphics/rect.h"
 
-namespace Lingmo::render {
+namespace Lingmo::render
+{
 
 class TextEngine;
 
@@ -21,37 +22,36 @@ class TextEngine;
 class Canvas
 {
 public:
-    explicit Canvas(int width, int height, int supersample = 3);
+    explicit Canvas( int width, int height, int supersample = 3 );
     ~Canvas();
 
-    Canvas(const Canvas &) = delete;
-    Canvas &operator=(const Canvas &) = delete;
+    Canvas( const Canvas& ) = delete;
+    Canvas& operator=( const Canvas& ) = delete;
 
     int width() const { return m_width; }
     int height() const { return m_height; }
     int supersample() const { return m_scale; }
 
-    void clear(Color color);
-    void fillRect(const Rect &rect, Color color);
-    void fillRoundedRect(const Rect &rect, double radius, Color color);
-    void strokeRoundedRect(const Rect &rect, double radius, double thickness, Color color);
-    void drawLine(double x1, double y1, double x2, double y2, double thickness, Color color);
-    void drawText(double x, double baseline, std::string_view text, double pixelSize, Color color,
-                  int weight = 400);
+    void clear( Color color );
+    void fillRect( const Rect& rect, Color color );
+    void fillRoundedRect( const Rect& rect, double radius, Color color );
+    void strokeRoundedRect( const Rect& rect, double radius, double thickness, Color color );
+    void drawLine( double x1, double y1, double x2, double y2, double thickness, Color color );
+    void drawText( double x, double baseline, std::string_view text, double pixelSize, Color color, int weight = 400 );
 
-    double measureText(std::string_view text, double pixelSize, int weight = 400) const;
-    double ascent(double pixelSize, int weight = 400) const;
-    double descent(double pixelSize, int weight = 400) const;
+    double measureText( std::string_view text, double pixelSize, int weight = 400 ) const;
+    double ascent( double pixelSize, int weight = 400 ) const;
+    double descent( double pixelSize, int weight = 400 ) const;
 
     Image image() const;
 
 private:
-    void blend(int x, int y, Color color);
+    void blend( int x, int y, Color color );
     int m_width = 0;
     int m_height = 0;
     int m_scale = 1;
-    std::vector<std::uint32_t> m_pixels;
-    std::unique_ptr<TextEngine> m_text;
+    std::vector< std::uint32_t > m_pixels;
+    std::unique_ptr< TextEngine > m_text;
 };
 
-} // namespace Lingmo::render
+}  // namespace Lingmo::render

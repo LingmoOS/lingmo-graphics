@@ -7,15 +7,16 @@
 #include <string>
 #include <string_view>
 
-namespace Lingmo::render {
+namespace Lingmo::render
+{
 
 // Parses a plain decimal number, rejecting trailing garbage.
-std::optional<double> parseNumber(std::string_view text);
+std::optional< double > parseNumber( std::string_view text );
 
 // Parses a font weight written as a number or as a keyword.
-std::optional<int> parseFontWeight(std::string_view text);
+std::optional< int > parseFontWeight( std::string_view text );
 
 // Removes one pair of single or double quotes from a value.
-std::string unquote(std::string_view text);
+std::string unquote( std::string_view text );
 
-} // namespace Lingmo::render
+}  // namespace Lingmo::render

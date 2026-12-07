@@ -11,7 +11,8 @@
 
 #include "lingmo/graphics/selector.h"
 
-namespace Lingmo::render {
+namespace Lingmo::render
+{
 
 struct Declaration
 {
@@ -21,16 +22,46 @@ struct Declaration
 
 struct Rule
 {
-    std::vector<Selector> selectors;
-    std::vector<Declaration> declarations;
+    std::vector< Selector > selectors;
+    std::vector< Declaration > declarations;
     std::size_t order = 0;
+};
+
+struct ParseErrorCode
+{
+    enum Value
+    {
+        None,
+        InputTooLarge,
+        TooManyRules,
+        TooManyDeclarations,
+        UnterminatedComment,
+        UnterminatedRule,
+        ExpectedBlock,
+        UnsupportedAtRule,
+        UnexpectedBrace,
+        EmptySelector,
+        UnsupportedSelector,
+        InvalidDeclaration,
+        InvalidProperty,
+        EmptyValue,
+    };
 };
 
 struct ParseError
 {
+    ParseErrorCode::Value code = ParseErrorCode::None;
     std::size_t line = 1;
     std::size_t column = 1;
     std::string message;
+};
+
+struct ParseOptions
+{
+    // Guards against pathological input in a theme file.
+    std::size_t maxInputSize = 4 * 1024 * 1024;
+    std::size_t maxRules = 20000;
+    std::size_t maxDeclarations = 65536;
 };
 
 struct ParseResult;
@@ -42,28 +73,28 @@ class StyleSheet
 public:
     StyleSheet() = default;
 
-    static ParseResult parse(std::string_view text);
+    static ParseResult parse( std::string_view text, const ParseOptions& options = { } );
 
-    const std::vector<Rule> &rules() const { return m_rules; }
+    const std::vector< Rule >& rules() const { return m_rules; }
     bool empty() const { return m_rules.empty(); }
 
 private:
-    explicit StyleSheet(std::vector<Rule> rules)
-        : m_rules(std::move(rules))
+    explicit StyleSheet( std::vector< Rule > rules )
+        : m_rules( std::move( rules ) )
     {
     }
 
-    std::vector<Rule> m_rules;
+    std::vector< Rule > m_rules;
 
-    friend ParseResult parseStyleSheet(std::string_view text);
+    friend ParseResult parseStyleSheet( std::string_view text, const ParseOptions& options );
 };
 
 struct ParseResult
 {
     StyleSheet sheet;
-    std::vector<ParseError> errors;
+    std::vector< ParseError > errors;
 
     bool ok() const { return errors.empty(); }
 };
 
-} // namespace Lingmo::render
+}  // namespace Lingmo::render

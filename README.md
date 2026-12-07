@@ -1,41 +1,61 @@
 # lingmo-graphics
 
-An independent style engine for LingmoOS. It parses a small, well-defined
-subset of CSS, resolves it against a widget tree, and exposes typed computed
-styles and theme variables. A separate reference layer adds lightweight
-widgets and a software renderer for demos and tests.
+![build](https://github.com/LingmoOS/lingmo-graphics/actions/workflows/build.yml/badge.svg)
+
+An independent style engine for LingmoOS. It parses a defined subset of CSS,
+resolves it against a widget tree, and exposes typed computed styles and theme
+variables. A separate reference layer adds lightweight widgets and a software
+renderer for demos and tests.
 
 `lingmo-graphics` does not depend on `lingmo-sdk`, Skia or Qt. The public
 namespace is `Lingmo::render`. Existing SDK controls are not modified; the SDK
 will consume this library as an optional dependency behind new, opt-in widgets.
 
-## What is included
+Status: 0.1.0.
 
-- `lingmo-graphics` — the engine: parser, selectors, cascade, custom
-  properties, typed values, theme variables. Standard library only.
-- `lingmo-graphics-reference` — reference widgets (`Button`, `Label`,
-  `CheckBox`, `Switch`, `TextField`) and a supersampled software canvas backed
-  by FreeType and libpng.
-- `lingmo-graphics-demo` — renders the same widget tree in light and dark
-  themes to `demo-light.png` and `demo-dark.png`.
+## Packages
 
-## Build
+| Target | Contents | Dependencies |
+| --- | --- | --- |
+| `Lingmo::Graphics` | Parser, selectors, cascade, custom properties, typed styles, theme | C++20 standard library |
+| `Lingmo::GraphicsReference` | Reference widgets and software canvas | Graphics, FreeType, libpng |
+
+Command line tools:
+
+- `lingmo-graphics-validate` — checks theme files and prints coded errors.
+- `lingmo-graphics-demo` — renders the reference widgets with a light and a
+  dark theme to `demo-light.png` and `demo-dark.png`.
+
+## Build and test
 
 ```sh
-cmake -S . -B build -G Ninja
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ctest --test-dir build --output-on-failure
-./build/examples/demo/lingmo-graphics-demo
 ```
 
-The demo looks for `examples/demo/theme.css`. Pass another theme file and an
-output directory as arguments:
+Installing puts the libraries, headers, CMake package and pkg-config files
+under the chosen prefix:
 
 ```sh
-./build/examples/demo/lingmo-graphics-demo my-theme.css /tmp/lingmo-demo
+cmake --install build --prefix /usr/local
 ```
 
-## Using the engine
+Consume it from CMake:
+
+```cmake
+find_package(LingmoGraphics REQUIRED)
+target_link_libraries(my-app PRIVATE Lingmo::Graphics)
+```
+
+or with pkg-config:
+
+```sh
+pkg-config --cflags --libs lingmo-graphics
+pkg-config --cflags --libs lingmo-graphics-reference
+```
+
+## Use the engine
 
 ```cpp
 #include <lingmo/graphics/resolver.h>
@@ -45,8 +65,10 @@ output directory as arguments:
 using namespace Lingmo::render;
 
 const ParseResult parsed = StyleSheet::parse(cssText);
-if (!parsed.ok())
-    report(parsed.errors);
+if (!parsed.ok()) {
+    for (const ParseError &error : parsed.errors)
+        report(error.line, error.column, error.code, error.message);
+}
 
 const StyleNode root = StyleNode::root(/* dark = */ true);
 const StyleResolver resolver(parsed.sheet, root);
@@ -64,48 +86,40 @@ const Theme theme = Theme::fromStyleSheet(parsed.sheet, /* dark = */ true);
 `states` and `parent` from its own widget; the engine never includes toolkit
 headers.
 
+Theme files are validated before use:
+
+```sh
+lingmo-graphics-validate /usr/share/lingmo-graphics/theme.css
+```
+
 ## CSS subset
 
-Supported:
+Supported: comments, rule sets, multiple selectors, compound selectors
+(`Button.primary#save:hover`), states (`:hover`, `:focus`, `:disabled`,
+`:checked`, `:active`), specificity and source order, custom properties with
+inheritance and `var()`, `:root`/`:root.dark`, and typed properties for colours,
+borders, radii, fonts, font weight and opacity.
 
-- Comments, rule sets, multiple selectors per rule.
-- Compound selectors: `Button`, `.primary`, `#save`, `Button.primary#save:hover`.
-- State pseudo-classes: `:hover`, `:focus`, `:disabled`, `:checked`, `:active`.
-- Cascade by specificity (`id` > `class`/state > `type`) and source order.
-- Custom properties on `:root` and `:root.dark`, plus `var(--name, fallback)`.
-- Properties: `color`, `background-color`, `border-color`, `border-width`,
-  `border-radius`, `font-size`, `font-family`, `font-weight`, `opacity`.
-- Values: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()`,
-  `transparent`, `px`, `%`, `em`, unitless zero.
+Not supported: combinators, attribute selectors, pseudo-elements, at-rules,
+CSS layout. See [Writing a theme](docs/theme-authoring.md) and
+[Architecture](docs/architecture.md).
 
-Not supported in the first version: combinators (`>`, `+`, `~`, descendant),
-attribute selectors, pseudo-elements, at-rules, `!important` semantics (it is
-stripped), and layout properties such as `width`, `height`, `display`, `flex`
-or `grid`. The engine is a styling system, not a CSS layout engine.
+### Limits
 
-## Theme variables
+Theme files are untrusted input. The parser defaults to 4 MiB, 20,000 rules
+and 65,536 declarations, and reports `InputTooLarge`, `TooManyRules` or
+`TooManyDeclarations` instead of exhausting memory. Errors are recoverable:
+valid rules still load.
 
-A theme is a style sheet whose `:root` block declares variables. The reference
-widgets understand these names:
+## Reference widgets
 
-| Variable | Meaning |
-| --- | --- |
-| `--background` | Window/page background |
-| `--panel` | Card or panel background |
-| `--text` | Primary text |
-| `--muted` | Secondary text |
-| `--disabled-text` | Disabled text |
-| `--highlight` | Accent, checked controls |
-| `--highlighted-text` | Text on the accent colour |
-| `--button-background`, `--button-hover` | Button surfaces |
-| `--field-background`, `--border` | Input surfaces |
-| `--placeholder-text` | Empty input text |
-| `--switch-track`, `--switch-handle` | Switch colours |
-| `--radius-small`, `--radius-medium` | Corner radii |
-| `--font-size` | Default text size |
+`Button`, `Label`, `CheckBox`, `Switch` and `TextField` paint their computed
+style onto a supersampled software canvas. Text is rasterised with FreeType,
+including a CJK fallback. The demo renders the same tree in both themes:
 
-Third-party themes are ordinary `.css` files using the same subset. See
-`examples/demo/theme.css` for a complete light/dark example.
+```sh
+./build/examples/demo/lingmo-graphics-demo
+```
 
 ## SDK integration (planned)
 

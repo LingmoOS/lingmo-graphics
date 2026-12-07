@@ -3,7 +3,8 @@
 
 #pragma once
 
-namespace Lingmo::render {
+namespace Lingmo::render
+{
 
 struct Rect
 {
@@ -16,4 +17,4 @@ struct Rect
     double bottom() const { return y + height; }
 };
 
-} // namespace Lingmo::render
+}  // namespace Lingmo::render
