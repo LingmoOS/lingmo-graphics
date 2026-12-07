@@ -38,6 +38,7 @@ Cycles are detected and do not hang.
 - `#save` — by id
 - `Button.primary#save:hover` — compound
 - `Panel Button` — descendant; `Panel > Button` — direct child
+- `Button + Button` — adjacent sibling; `Button ~ Label` — any following sibling
 - States: `:hover`, `:focus`, `:disabled`, `:checked`, `:active`
 - `:is(.primary, .secondary)` and `:where(...)` — match any argument;
   `:where()` adds no specificity
@@ -52,7 +53,7 @@ so ported themes using `[disabled]` keep working.
 Specificity is the sum of the compounds; each id counts 100, each
 class/state/attribute 10 and each type 1.
 
-Not supported: sibling combinators (`+`, `~`) and pseudo-elements. A rule that uses them is rejected and reported; the rest of
+Not supported: pseudo-elements. A rule that uses them is rejected and reported; the rest of
 the sheet still loads. At-rules are rejected except `@keyframes`.
 
 ## Animations

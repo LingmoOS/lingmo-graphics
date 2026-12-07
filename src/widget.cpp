@@ -7,6 +7,9 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <deque>
+#include <functional>
+#include <map>
 #include <utility>
 
 #include "lingmo/graphics/canvas.h"
@@ -446,30 +449,54 @@ Widget::style() const
         return m_style;
     }
 
-    // Custom properties inherit, so keep the ancestor chain alive while the
-    // resolver reads it.
-    std::vector< StyleNode > chain;
-    for ( const Widget* current = this; current; current = current->m_parent )
+    // Custom properties inherit and sibling combinators need left neighbours,
+    // so build the node and its ancestors/preceding siblings while the resolver
+    // reads them. A deque keeps the references stable.
+    std::deque< StyleNode > arena;
+    std::map< const Widget*, StyleNode* > built;
+    std::function< StyleNode&( const Widget* ) > build = [ & ]( const Widget* widget ) -> StyleNode&
     {
-        StyleNode ancestor;
-        ancestor.type = current->m_styleType;
-        ancestor.id = current->m_styleId;
-        ancestor.classes = current->m_styleClasses;
-        ancestor.attributes = current->m_attributes;
-        for ( const std::string& state : current->m_states )
+        const auto found = built.find( widget );
+        if ( found != built.end() )
         {
-            ancestor.states.insert( state );
+            return *found->second;
         }
-        chain.push_back( std::move( ancestor ) );
-    }
-    std::reverse( chain.begin(), chain.end() );
-    for ( std::size_t i = 1; i < chain.size(); ++i )
-    {
-        chain[ i ].parent = &chain[ i - 1 ];
-    }
+
+        arena.emplace_back();
+        StyleNode* node = &arena.back();
+        built[ widget ] = node;
+        node->type = widget->m_styleType;
+        node->id = widget->m_styleId;
+        node->classes = widget->m_styleClasses;
+        node->attributes = widget->m_attributes;
+        for ( const std::string& state : widget->m_states )
+        {
+            node->states.insert( state );
+        }
+
+        if ( widget->m_parent )
+        {
+            node->parent = &build( widget->m_parent );
+            const Widget* previous = nullptr;
+            for ( const std::unique_ptr< Widget >& sibling : widget->m_parent->m_children )
+            {
+                if ( sibling.get() == widget )
+                {
+                    break;
+                }
+                previous = sibling.get();
+            }
+            if ( previous )
+            {
+                node->previous_sibling = &build( previous );
+            }
+        }
+        return *node;
+    };
+    StyleNode& self = build( this );
 
     const ComputedStyle previous = m_hasComputedStyle ? m_style : ComputedStyle { };
-    m_targetStyle = m_context->resolver().compute( chain.back() );
+    m_targetStyle = m_context->resolver().compute( self );
     m_runs.clear();
     if ( m_hasComputedStyle )
     {

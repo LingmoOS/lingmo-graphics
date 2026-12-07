@@ -102,6 +102,37 @@ TEST( StyleSheetTest, AcceptsCombinatorsAndAttributeSelectors )
     ASSERT_EQ( 2u, parsed.sheet.rules()[ 0 ].selectors[ 0 ].parts().size() );
 }
 
+TEST( SelectorTest, MatchesAdjacentAndGeneralSiblings )
+{
+    render::StyleNode panel;
+    panel.type = "Panel";
+    render::StyleNode first;
+    first.type = "Button";
+    first.parent = &panel;
+    render::StyleNode second;
+    second.type = "Button";
+    second.parent = &panel;
+    second.previous_sibling = &first;
+    render::StyleNode label;
+    label.type = "Label";
+    label.parent = &panel;
+    label.previous_sibling = &second;
+
+    const auto adjacent = render::Selector::parse( "Button + Button" );
+    ASSERT_TRUE( adjacent );
+    EXPECT_FALSE( adjacent->matches( first ) );
+    EXPECT_TRUE( adjacent->matches( second ) );
+
+    const auto general = render::Selector::parse( "Button ~ Label" );
+    ASSERT_TRUE( general );
+    EXPECT_TRUE( general->matches( label ) );
+    EXPECT_FALSE( general->matches( second ) );
+
+    const auto children = render::Selector::parse( "Panel > Button + Label" );
+    ASSERT_TRUE( children );
+    EXPECT_TRUE( children->matches( label ) );
+}
+
 TEST( SelectorTest, MatchesDescendantAndChild )
 {
     const auto descendant = render::Selector::parse( "Panel Button" );
@@ -386,7 +417,7 @@ TEST( StyleSheetTest, ReportsMachineReadableErrorCodes )
     ASSERT_FALSE( parsed.ok() );
     EXPECT_EQ( render::ParseErrorCode::UnsupportedAtRule, parsed.errors.front().code );
 
-    parsed = render::StyleSheet::parse( "Button + Label { color: #fff; }\n" );
+    parsed = render::StyleSheet::parse( "Button::before { color: #fff; }\n" );
     ASSERT_FALSE( parsed.ok() );
     EXPECT_EQ( render::ParseErrorCode::UnsupportedSelector, parsed.errors.front().code );
 }

@@ -47,6 +47,8 @@ enum class Combinator
     None,
     Descendant,
     Child,
+    Adjacent,
+    Sibling,
 };
 
 // One compound selector in a complex selector. `combinator` describes how it

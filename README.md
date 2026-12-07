@@ -95,7 +95,7 @@ lingmo-graphics-validate /usr/share/lingmo-graphics/theme.css
 ## CSS subset
 
 Supported: comments, rule sets, multiple selectors, compound selectors
-(`Button.primary#save:hover`), descendant and child combinators, states
+(`Button.primary#save:hover`), descendant, child and sibling combinators, states
 (`:hover`, `:focus`, `:disabled`, `:checked`, `:active`), specificity and
 source order, custom properties with
 inheritance and `var()`, `:root`/`:root.dark`, selector functions
@@ -107,8 +107,7 @@ states change; `Widget::advance()` drives the frames.
 
 `@media` blocks are evaluated for `prefers-color-scheme` (light/dark) and
 `prefers-reduced-motion` (reduce/no-preference); other queries never match.
-Not supported: sibling combinators, pseudo-elements, `@supports`, `@import`
-and CSS layout. See
+Not supported: pseudo-elements, `@supports`, `@import` and CSS layout. See
 [Writing a theme](docs/theme-authoring.md) and
 [Architecture](docs/architecture.md).
 

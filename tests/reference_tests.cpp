@@ -217,6 +217,31 @@ TEST( ReferenceWidgetTest, AnimatesTransitionBetweenStates )
     EXPECT_FALSE( button.isAnimating() );
 }
 
+TEST( ReferenceWidgetTest, MatchesAdjacentSiblingRules )
+{
+    const auto parsed = render::StyleSheet::parse( "Panel > Button + Button { color: #ff0000; }\n"
+                                                   "Button { color: #000000; }\n" );
+    ASSERT_TRUE( parsed.ok() ) << parsed.errors.front().message;
+
+    render::StyleContext context( parsed.sheet );
+    render::Widget panel;
+    panel.setStyleType( "Panel" );
+    panel.setBounds( { 0, 0, 200, 100 } );
+    panel.setContext( &context );
+
+    auto first = std::make_unique< render::Button >();
+    auto second = std::make_unique< render::Button >();
+    render::Button* firstButton = first.get();
+    render::Button* secondButton = second.get();
+    panel.addChild( std::move( first ) );
+    panel.addChild( std::move( second ) );
+
+    ASSERT_TRUE( firstButton->style().color );
+    EXPECT_EQ( render::Color::parse( "#000000" )->argb(), firstButton->style().color->argb() );
+    ASSERT_TRUE( secondButton->style().color );
+    EXPECT_EQ( render::Color::parse( "#ff0000" )->argb(), secondButton->style().color->argb() );
+}
+
 TEST( ReferenceWidgetTest, ReflectsDisabledAsAttribute )
 {
     const auto parsed = render::StyleSheet::parse( "Button { color: #000000; }\n"

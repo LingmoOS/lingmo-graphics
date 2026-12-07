@@ -415,13 +415,15 @@ Selector::parse( std::string_view text, int depth )
                 begin = j;
                 break;
             }
-            if ( text[ j ] == '>' )
+            if ( text[ j ] == '>' || text[ j ] == '+' || text[ j ] == '~' )
             {
                 if ( !flush( i ) )
                 {
                     return std::nullopt;
                 }
-                next = Combinator::Child;
+                next = text[ j ] == '>' ? Combinator::Child
+                       : text[ j ] == '+' ? Combinator::Adjacent
+                                          : Combinator::Sibling;
                 i = j + 1;
                 while ( i < text.size() && std::isspace( static_cast< unsigned char >( text[ i ] ) ) )
                 {
@@ -447,6 +449,22 @@ Selector::parse( std::string_view text, int depth )
                 return std::nullopt;
             }
             next = Combinator::Child;
+            ++i;
+            while ( i < text.size() && std::isspace( static_cast< unsigned char >( text[ i ] ) ) )
+            {
+                ++i;
+            }
+            begin = i;
+            expectingChild = true;
+            continue;
+        }
+        else if ( parentheses == 0 && brackets == 0 && ( c == '+' || c == '~' ) )
+        {
+            if ( !flush( i ) )
+            {
+                return std::nullopt;
+            }
+            next = c == '+' ? Combinator::Adjacent : Combinator::Sibling;
             ++i;
             while ( i < text.size() && std::isspace( static_cast< unsigned char >( text[ i ] ) ) )
             {
@@ -633,6 +651,21 @@ Selector::matchesFrom( const StyleNode& node, std::size_t index ) const
     if ( combinator == Combinator::Child )
     {
         return node.parent && matchesFrom( *node.parent, index - 1 );
+    }
+    if ( combinator == Combinator::Adjacent )
+    {
+        return node.previous_sibling && matchesFrom( *node.previous_sibling, index - 1 );
+    }
+    if ( combinator == Combinator::Sibling )
+    {
+        for ( const StyleNode* sibling = node.previous_sibling; sibling; sibling = sibling->previous_sibling )
+        {
+            if ( matchesFrom( *sibling, index - 1 ) )
+            {
+                return true;
+            }
+        }
+        return false;
     }
     for ( const StyleNode* parent = node.parent; parent; parent = parent->parent )
     {

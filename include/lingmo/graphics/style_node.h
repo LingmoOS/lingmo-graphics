@@ -22,6 +22,7 @@ struct StyleNode
     std::set< std::string > states;
     std::map< std::string, std::string > attributes;
     const StyleNode* parent = nullptr;
+    const StyleNode* previous_sibling = nullptr;
 
     bool hasClass( std::string_view name ) const;
     bool hasState( std::string_view name ) const;

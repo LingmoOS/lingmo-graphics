@@ -33,8 +33,9 @@
 - Attribute selectors (`[disabled]`, `[type="checkbox"]`, `[role~=chip]`,
   `[href^=...]`, `[href$=...]`, `[title*=...]`), `Widget::setAttribute()` and
   automatic `disabled` attribute reflection.
-- Descendant (space) and child (`>`) combinators, matched right-to-left through
-  the `StyleNode` ancestor chain; specificity sums the compounds.
+- Descendant (space), child (`>`) and sibling (`+`, `~`) combinators, matched
+  right-to-left through the `StyleNode` ancestor and previous-sibling chains;
+  specificity sums the compounds.
 - `calc()` for lengths with `+`, `-`, `*`, `/`, parentheses and matching
   `px`/`%`/`em`/`rem` units; mixed percentage and absolute expressions are
   rejected.
