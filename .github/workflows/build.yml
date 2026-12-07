@@ -74,15 +74,16 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build clang libclang-rt-18-dev libgtest-dev
       - name: Build
-        run: >
-          cmake -S . -B build -G Ninja
-          -DCMAKE_CXX_COMPILER=clang++
-          -DLINGMO_GRAPHICS_BUILD_TESTS=ON
-          -DLINGMO_GRAPHICS_BUILD_FUZZER=ON
-          -DLINGMO_GRAPHICS_BUILD_REFERENCE=OFF
-          -DLINGMO_GRAPHICS_BUILD_DEMO=OFF
-          -DLINGMO_GRAPHICS_BUILD_TOOLS=OFF
-          -DCMAKE_BUILD_TYPE=RelWithDebInfo
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DLINGMO_GRAPHICS_BUILD_TESTS=ON \
+            -DLINGMO_GRAPHICS_BUILD_FUZZER=ON \
+            -DLINGMO_GRAPHICS_BUILD_REFERENCE=OFF \
+            -DLINGMO_GRAPHICS_BUILD_DEMO=OFF \
+            -DLINGMO_GRAPHICS_BUILD_TOOLS=OFF \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          cmake --build build
       - name: Fuzz for 30 seconds
         run: |
           mkdir -p corpus
