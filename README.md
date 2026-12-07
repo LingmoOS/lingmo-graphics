@@ -98,12 +98,19 @@ Supported: comments, rule sets, multiple selectors, compound selectors
 (`Button.primary#save:hover`), descendant, child and sibling combinators, states
 (`:hover`, `:focus`, `:disabled`, `:checked`, `:active`), specificity and
 source order, custom properties with
-inheritance and `var()`, `:root`/`:root.dark`, selector functions
+inheritance and `var()` (host overrides win over `:root`, so a desktop accent
+can drive the palette), `:root`/`:root.dark`, selector functions
 (`:is()`, `:where()`, `:not()`), attribute selectors, typed properties for colours,
-borders, radii, fonts, font weight and opacity, `transition` with durations,
-delays and CSS timing functions (including `steps()`), and `@keyframes` with
-the `animation` shorthand and longhands. Widgets interpolate those properties when their
-states change; `Widget::advance()` drives the frames.
+borders, radii, fonts, font weight, opacity and transforms, `transition` with
+durations, delays and CSS timing functions (including `steps()`), and
+`@keyframes` with the `animation` shorthand and longhands. Widgets interpolate
+those properties (including `transform` lists) when their states change;
+`Widget::advance()` drives the frames.
+
+Reference controls ship a built-in vector icon set (`icon.h`) and
+`Switch::setIcon()`, so knob glyphs such as check, Wi-Fi, Bluetooth, moon and
+close do not depend on an icon font. `Canvas::strokeArc()` is available for
+custom icon drawing.
 
 `@media` blocks are evaluated for `prefers-color-scheme` (light/dark) and
 `prefers-reduced-motion` (reduce/no-preference); other queries never match.
@@ -142,7 +149,12 @@ two-colour focus ring.
 (Material You) baseline palette and shape system, following the token names
 used by BeerCSS (MIT). It produces filled primary and outlined buttons, pill
 radii, filled text fields, 18 px check boxes and the 52×32 Material switch,
-with Material state-layer colours for hover, pressed and disabled.
+with Material state-layer colours for hover, pressed and disabled. The
+components the reference widgets can paint are ported from BeerCSS too:
+button sizes/shapes, tonal and text buttons, chips, badges, cards, dividers,
+menus, snackbars, tooltips, list rows and filled/outlined/round text fields.
+Components that need inline or flex layout, or controls the reference layer
+does not provide, stay out of the theme.
 
 ```sh
 ./build/examples/demo/lingmo-graphics-demo themes/fluent.css /tmp/fluent-demo

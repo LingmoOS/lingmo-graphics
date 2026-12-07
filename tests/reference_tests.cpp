@@ -123,6 +123,140 @@ TEST( ReferenceWidgetTest, CheckedSwitchUsesTheThemeHighlight )
     EXPECT_NEAR( 0x00, blue( track ), 2 );
 }
 
+TEST( ReferenceWidgetTest, CheckedSwitchDrawsACheckMark )
+{
+    const auto parsed = render::StyleSheet::parse(
+        ":root { --primary: #ff0000; --on-primary: #ffffff; }\n"
+        "Switch { background-color: transparent; }\n" );
+    ASSERT_TRUE( parsed.ok() );
+    const render::StyleContext context( parsed.sheet );
+
+    render::Canvas canvas( 80, 60, 1 );
+    canvas.clear( render::Color { 0xFF, 0xFF, 0xFF } );
+
+    render::Switch toggle;
+    toggle.setBounds( { 10, 15, 52, 32 } );
+    toggle.setState( "checked", true );
+    toggle.setContext( &context );
+    toggle.paint( canvas );
+
+    const render::Image image = canvas.image();
+    bool foundInk = false;
+    for ( int y = 15; y < 47; ++y )
+    {
+        for ( int x = 10; x < 62; ++x )
+        {
+            const std::uint32_t pixel = image.pixel( x, y );
+            if ( red( pixel ) > 200 && green( pixel ) < 100 && blue( pixel ) < 100 )
+            {
+                foundInk = true;
+            }
+        }
+    }
+    EXPECT_TRUE( foundInk );
+}
+
+TEST( ReferenceWidgetTest, SwitchDrawsCustomKnobIcon )
+{
+    const auto parsed = render::StyleSheet::parse(
+        ":root { --switch-handle: #808080; --switch-icon: #ffffff; }\n"
+        "Switch { background-color: transparent; }\n" );
+    ASSERT_TRUE( parsed.ok() );
+    const render::StyleContext context( parsed.sheet );
+
+    render::Canvas canvas( 60, 40, 1 );
+    canvas.clear( render::Color { 0x00, 0x00, 0x00 } );
+
+    render::Switch toggle;
+    toggle.setBounds( { 0, 0, 60, 40 } );
+    toggle.setIcon( render::Icon::Close );
+    toggle.setContext( &context );
+    toggle.paint( canvas );
+
+    const render::Image image = canvas.image();
+    bool foundInk = false;
+    for ( int y = 12; y < 28; ++y )
+    {
+        for ( int x = 12; x < 28; ++x )
+        {
+            const std::uint32_t pixel = image.pixel( x, y );
+            if ( red( pixel ) > 220 && green( pixel ) > 220 && blue( pixel ) > 220 )
+            {
+                foundInk = true;
+            }
+        }
+    }
+    EXPECT_TRUE( foundInk );
+}
+
+TEST( ReferenceWidgetTest, CustomSwitchIconBecomesCheckWhenOn )
+{
+    const auto parsed = render::StyleSheet::parse(
+        ":root { --primary: #ff0000; --on-primary: #000000; --highlight: #000000; "
+        "--switch-handle: #000000; --switch-handle-on: #000000; "
+        "--switch-icon: #00ff00; --switch-icon-on: #ff0000; }\n"
+        "Switch { background-color: transparent; }\n" );
+    ASSERT_TRUE( parsed.ok() );
+    const render::StyleContext context( parsed.sheet );
+
+    render::Canvas canvas( 60, 40, 1 );
+    canvas.clear( render::Color { 0x00, 0x00, 0x00 } );
+
+    render::Switch toggle;
+    toggle.setBounds( { 0, 0, 60, 40 } );
+    toggle.setIcon( render::Icon::Close );
+    toggle.setCheckedIcon( render::Icon::Check );
+    toggle.setState( "checked", true );
+    toggle.setContext( &context );
+    toggle.paint( canvas );
+
+    const render::Image image = canvas.image();
+    bool foundCheck = false;
+    bool foundClose = false;
+    for ( int y = 0; y < 40; ++y )
+    {
+        for ( int x = 0; x < 60; ++x )
+        {
+            const std::uint32_t pixel = image.pixel( x, y );
+            if ( red( pixel ) > 200 && green( pixel ) < 80 )
+            {
+                foundCheck = true;
+            }
+            if ( green( pixel ) > 200 && red( pixel ) < 80 )
+            {
+                foundClose = true;
+            }
+        }
+    }
+    EXPECT_TRUE( foundCheck );
+    EXPECT_FALSE( foundClose );
+}
+
+TEST( ReferenceWidgetTest, ButtonWaveBlendsOnHover )
+{
+    const auto parsed = render::StyleSheet::parse(
+        ":root { --text: #ffffff; --radius-medium: 8px; }\n"
+        "Button { background-color: #000000; color: #ffffff; "
+        "transition: background-color 100ms linear; }\n" );
+    ASSERT_TRUE( parsed.ok() );
+    const render::StyleContext context( parsed.sheet );
+
+    render::Button button;
+    button.setBounds( { 0, 0, 100, 40 } );
+    button.setText( "wave" );
+    button.setContext( &context );
+    button.setState( "hover", true );
+    button.advance( 0.2 );
+
+    render::Canvas canvas( 100, 40, 1 );
+    canvas.clear( render::Color { 0x00, 0x00, 0x00 } );
+    button.paint( canvas );
+    const render::Image image = canvas.image();
+    const std::uint32_t pixel = image.pixel( 12, 12 );
+    EXPECT_GT( red( pixel ), 10 );
+    EXPECT_LT( red( pixel ), 60 );
+}
+
 TEST( ReferenceWidgetTest, ContextReloadUpdatesBoundWidgets )
 {
     const auto light = render::StyleSheet::parse( "Button { background-color: #ff0000; }\n" );
@@ -403,6 +537,121 @@ TEST( ReferenceWidgetTest, PaintsInsetBoxShadowInsideTheWidget )
     EXPECT_NEAR( 0x00, green( edge ), 2 );
     // The centre keeps the background colour.
     EXPECT_EQ( 0xFFFFFFFFu, image.pixel( 70, 40 ) );
+}
+
+TEST( ReferenceWidgetTest, LabelPaintsItsBorderAndShadow )
+{
+    const auto parsed = render::StyleSheet::parse(
+        "Label { background-color: #ffffff; border-width: 2px; border-color: #00ff00; "
+        "box-shadow: 0 10px 0 0 #ff0000; }\n" );
+    ASSERT_TRUE( parsed.ok() ) << parsed.errors.front().message;
+    const render::StyleContext context( parsed.sheet );
+
+    render::Canvas canvas( 180, 120, 2 );
+    canvas.clear( render::Color { 0xFF, 0xFF, 0xFF } );
+
+    render::Label label;
+    label.setText( "Card" );
+    label.setBounds( { 20, 20, 100, 40 } );
+    label.setContext( &context );
+    label.paint( canvas );
+
+    const render::Image image = canvas.image();
+    // Outer shadow below the label.
+    const std::uint32_t shadow = image.pixel( 70, 67 );
+    EXPECT_NEAR( 0xFF, red( shadow ), 2 );
+    EXPECT_NEAR( 0x00, green( shadow ), 2 );
+    // Border along the top edge.
+    const std::uint32_t border = image.pixel( 70, 20 );
+    EXPECT_NEAR( 0x00, red( border ), 2 );
+    EXPECT_NEAR( 0xFF, green( border ), 2 );
+    // The background stays white in the middle.
+    EXPECT_EQ( 0xFFFFFFFFu, image.pixel( 70, 40 ) );
+}
+
+TEST( ReferenceWidgetTest, AnimatesTransformTransitions )
+{
+    const auto parsed = render::StyleSheet::parse(
+        "Button { background-color: #ff0000; transition: transform 100ms linear; }\n"
+        "Button:hover { transform: translateX(40px); }\n" );
+    ASSERT_TRUE( parsed.ok() ) << parsed.errors.front().message;
+    const render::StyleContext context( parsed.sheet );
+
+    render::Button button;
+    button.setBounds( { 0, 0, 100, 40 } );
+    button.setContext( &context );
+    (void)button.style();
+
+    button.setState( "hover", true );
+    (void)button.style();
+    button.advance( 0.05 );
+    ASSERT_EQ( 1u, button.style().transforms.size() );
+    EXPECT_NEAR( 20.0, button.style().transforms[ 0 ].x.resolve( 100 ), 1e-6 );
+
+    button.advance( 0.06 );
+    ASSERT_EQ( 1u, button.style().transforms.size() );
+    EXPECT_NEAR( 40.0, button.style().transforms[ 0 ].x.resolve( 100 ), 1e-6 );
+
+    // Leaving the state animates back towards the identity transform.
+    button.setState( "hover", false );
+    (void)button.style();
+    button.advance( 0.05 );
+    ASSERT_EQ( 1u, button.style().transforms.size() );
+    EXPECT_NEAR( 20.0, button.style().transforms[ 0 ].x.resolve( 100 ), 1e-6 );
+
+    button.advance( 0.06 );
+    EXPECT_TRUE( button.style().transforms.empty() );
+    EXPECT_FALSE( button.isAnimating() );
+}
+
+TEST( ReferenceWidgetTest, KeepsEdgeColourWhenDownsampling )
+{
+    render::Canvas canvas( 40, 40, 3 );
+    canvas.clear( render::Color { 0, 0, 0, 0 } );
+    canvas.fillRoundedRect( render::Rect { 0, 0, 40, 40 }, 20, render::Color { 0xFF, 0x00, 0x00 } );
+
+    const render::Image image = canvas.image();
+    bool foundEdge = false;
+    for ( int y = 0; y < image.height(); ++y )
+    {
+        for ( int x = 0; x < image.width(); ++x )
+        {
+            const std::uint32_t pixel = image.pixel( x, y );
+            const int alpha = int( pixel >> 24 );
+            if ( alpha <= 0 || alpha >= 255 )
+            {
+                continue;
+            }
+            foundEdge = true;
+            // Partially covered pixels keep the full colour instead of being
+            // darkened by the transparent supersamples.
+            EXPECT_NEAR( 0xFF, red( pixel ), 1 );
+            EXPECT_NEAR( 0x00, green( pixel ), 1 );
+        }
+    }
+    EXPECT_TRUE( foundEdge );
+}
+
+TEST( ReferenceWidgetTest, AppliesHostVariablesToControls )
+{
+    const auto parsed = render::StyleSheet::parse(
+        ":root { --primary: #112233; }\n"
+        ":root.dark { --primary: #445566; }\n"
+        "Button { background-color: var(--primary); }\n" );
+    ASSERT_TRUE( parsed.ok() );
+    render::StyleContext context( parsed.sheet, true, { { "--primary", "#ff0000" } } );
+
+    render::Button button;
+    button.setBounds( { 0, 0, 80, 40 } );
+    button.setContext( &context );
+    ASSERT_TRUE( button.style().background_color.has_value() );
+    EXPECT_EQ( 0xFF, button.style().background_color->red );
+
+    // Replacing the host variables invalidates the cached widget style.
+    context.setVariables( { { "--primary", "#00ff00" } } );
+    ASSERT_TRUE( button.style().background_color.has_value() );
+    EXPECT_EQ( 0x00, button.style().background_color->red );
+    EXPECT_EQ( 0xFF, button.style().background_color->green );
 }
 
 TEST( ReferenceWidgetTest, AppliesPaddingToTheContentBox )

@@ -2,7 +2,27 @@
 
 - `fluent.css` derives from the Microsoft Fluent UI v9 design tokens (MIT).
 - `material-you.css` derives from the Material Design 3 baseline palette and
-  the token names used by BeerCSS (MIT).
+  the token names used by BeerCSS (MIT). It also ports the BeerCSS components
+  that the reference widgets can paint directly:
+  - Buttons: base filled, `small`, `large`, `extra`, `square`, `circle`,
+    `primary`, `fill`, `border`/`outline`/`secondary`, `subtle`/`text`.
+  - Chips: `chip`, `chip.fill`, `chip.active`, `chip.medium`, `chip.large`.
+  - Badges: `badge`, `badge.border`, `badge.square` (host-sized boxes).
+  - Surfaces: `Label.card` (with `border`/`fill`), `Label.divider`,
+    `Label.menu`, `Label.snackbar`, `Label.item` and `Button.tooltip`.
+
+    Chips, badges and tooltips are styled on `Button` so their text is centred
+    automatically; cards, menus, snackbars, list rows and dividers use `Label`,
+    whose painting now includes borders and outer/inset shadows.
+  - Text fields: default filled, `border`, `fill`, `round`, `small`, `large`.
+  - Elevation tokens `--elevate1`–`--elevate3`, plus inverse-surface tokens for
+    tooltips and snackbars.
+
+  BeerCSS components that need inline/flex layout or controls the reference
+  layer does not provide (dialogs, tables, tabs, expansion panels, menus as
+  popovers, sliders, progress rings, radios, selects, textareas, icon glyph
+  rendering and interactive tooltips) are not ported; their styles would be
+  inert without the corresponding boxes.
 
 Both are hand-adapted to the properties supported by the engine and the
 reference widgets; they do not load the original library stylesheets.

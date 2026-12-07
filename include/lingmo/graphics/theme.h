@@ -22,7 +22,9 @@ class Theme
 public:
     Theme() = default;
 
-    static Theme fromStyleSheet( const StyleSheet& sheet, bool dark );
+    static Theme fromStyleSheet( const StyleSheet& sheet,
+                                 bool dark,
+                                 const std::map< std::string, std::string >& overrides = {} );
 
     std::optional< Color > color( std::string_view name ) const;
     std::optional< Length > length( std::string_view name ) const;

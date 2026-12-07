@@ -6,6 +6,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <sstream>
 #include <string>
 
@@ -381,6 +382,21 @@ TEST( ResolverTest, ParsesTransformAndTransformOrigin )
     EXPECT_DOUBLE_EQ( 0, style.transform_origin_y->value );
 }
 
+TEST( ResolverTest, SubstitutesVariablesInTransitionShorthand )
+{
+    const auto parsed = render::StyleSheet::parse(
+        ":root { --speed: 300ms; }\nButton { transition: transform var(--speed) ease; }\n" );
+    ASSERT_TRUE( parsed.ok() );
+    const render::StyleResolver resolver( parsed.sheet, render::StyleNode::root() );
+    render::StyleNode node;
+    node.type = "Button";
+    const auto style = resolver.compute( node );
+
+    ASSERT_EQ( 1u, style.transitions.size() );
+    EXPECT_EQ( "transform", style.transitions[ 0 ].property );
+    EXPECT_DOUBLE_EQ( 0.3, style.transitions[ 0 ].duration );
+}
+
 TEST( ResolverTest, VariablesFallBackAndDarkRoot )
 {
     const render::ParseResult parsed = render::StyleSheet::parse( kTheme );
@@ -408,6 +424,31 @@ TEST( ResolverTest, VariableCyclesDoNotLoop )
     const render::StyleResolver resolver( parsed.sheet, render::StyleNode::root() );
     EXPECT_TRUE( resolver.variable( "--a" ).has_value() );
     EXPECT_TRUE( resolver.variable( "--b" ).has_value() );
+}
+
+TEST( ResolverTest, HostVariablesOverrideRootDeclarations )
+{
+    const auto parsed = render::StyleSheet::parse(
+        ":root { --primary: #112233; --highlight: var(--primary); }\n"
+        "Button { background-color: var(--primary); color: var(--highlight); }\n" );
+    ASSERT_TRUE( parsed.ok() );
+
+    const std::map< std::string, std::string > overrides { { "--primary", "#ff0000" } };
+    const render::StyleResolver resolver( parsed.sheet, render::StyleNode::root(), false, overrides );
+    render::StyleNode node;
+    node.type = "Button";
+    const render::ComputedStyle style = resolver.compute( node );
+
+    ASSERT_TRUE( style.background_color.has_value() );
+    EXPECT_EQ( 0xFF, style.background_color->red );
+    EXPECT_EQ( 0x00, style.background_color->green );
+    EXPECT_EQ( 0x00, style.background_color->blue );
+
+    // Variables that reference the overridden name follow it too.
+    EXPECT_EQ( "#ff0000", resolver.variable( "--highlight" ) );
+    const render::Theme theme = render::Theme::fromStyleSheet( parsed.sheet, false, overrides );
+    ASSERT_TRUE( theme.color( "--highlight" ).has_value() );
+    EXPECT_EQ( 0xFF, theme.color( "--highlight" )->red );
 }
 
 TEST( ThemeTest, ProvidesTypedAccess )
@@ -607,6 +648,7 @@ TEST( MaterialYouThemeTest, MapsBeerCssTokensToReferenceWidgets )
 
     render::StyleNode field;
     field.type = "TextField";
+    field.classes = { "border" };
     field.states = { "focus" };
     const auto fieldStyle = light.compute( field );
     ASSERT_TRUE( fieldStyle.border_width );

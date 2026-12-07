@@ -70,6 +70,7 @@ void
 Canvas::clear( Color color )
 {
     std::fill( m_pixels.begin(), m_pixels.end(), color.argb() );
+    m_translucent = color.alpha < 255;
 }
 
 void
@@ -90,6 +91,17 @@ Canvas::blend( int x, int y, Color color )
     }
 
     std::uint32_t& destination = m_pixels[ std::size_t( y ) * std::size_t( width ) + std::size_t( x ) ];
+    // Opaque paint and paint over transparency need no channel mixing.
+    if ( color.alpha == 255 || ( destination >> 24 ) == 0 )
+    {
+        destination = color.argb();
+        if ( color.alpha < 255 )
+        {
+            m_translucent = true;
+        }
+        return;
+    }
+
     const double sourceAlpha = double( color.alpha ) / 255.0;
     const double destinationAlpha = double( destination >> 24 ) / 255.0;
     const double alpha = sourceAlpha + destinationAlpha * ( 1.0 - sourceAlpha );
@@ -110,6 +122,10 @@ Canvas::blend( int x, int y, Color color )
         | ( std::uint32_t( mix( color.red, std::uint8_t( destination >> 16 ) ) ) << 16 )
         | ( std::uint32_t( mix( color.green, std::uint8_t( destination >> 8 ) ) ) << 8 )
         | std::uint32_t( mix( color.blue, std::uint8_t( destination ) ) );
+    if ( ( destination >> 24 ) < 255 )
+    {
+        m_translucent = true;
+    }
 }
 
 void
@@ -141,11 +157,70 @@ Canvas::fillRoundedRect( const Rect& rect, double radius, Color color )
     const int y0 = std::max( 0, int( std::floor( scaled.y ) ) - 1 );
     const int x1 = std::min( m_width * m_scale, int( std::ceil( scaled.right() ) ) + 1 );
     const int y1 = std::min( m_height * m_scale, int( std::ceil( scaled.bottom() ) ) + 1 );
+    const double halfWidth = scaled.width / 2.0;
+    const double halfHeight = scaled.height / 2.0;
+    const double centerX = scaled.x + halfWidth;
+    const double centerY = scaled.y + halfHeight;
+    const double cornerRadius = std::clamp( radius * scale, 0.0, std::min( halfWidth, halfHeight ) );
+    const double straightX = halfWidth - cornerRadius;
+    const double straightY = halfHeight - cornerRadius;
     for ( int y = y0; y < y1; ++y )
     {
         for ( int x = x0; x < x1; ++x )
         {
-            if ( roundedRectDistance( x + 0.5, y + 0.5, scaled, radius * scale ) <= 0 )
+            const double px = x + 0.5;
+            const double py = y + 0.5;
+            const double dx = std::abs( px - centerX );
+            const double dy = std::abs( py - centerY );
+            if ( dx > halfWidth || dy > halfHeight )
+            {
+                continue;
+            }
+            // Only the corner squares need the exact distance; every other
+            // pixel inside the bounds is covered.
+            if ( dx > straightX && dy > straightY
+                 && roundedRectDistance( px, py, scaled, cornerRadius ) > 0 )
+            {
+                continue;
+            }
+            blend( x, y, color );
+        }
+    }
+}
+
+void
+Canvas::fillCircleInRoundedRect( const Rect& clip,
+                                 double clip_radius,
+                                 double center_x,
+                                 double center_y,
+                                 double radius,
+                                 Color color )
+{
+    if ( radius <= 0.0 || clip.width <= 0.0 || clip.height <= 0.0 || color.alpha == 0 )
+    {
+        return;
+    }
+
+    const double scale = double( m_scale );
+    const Rect scaledClip { clip.x * scale, clip.y * scale, clip.width * scale, clip.height * scale };
+    const double centerX = center_x * scale;
+    const double centerY = center_y * scale;
+    const double scaledRadius = radius * scale;
+
+    const int x0 = std::max( 0, int( std::floor( scaledClip.x ) ) );
+    const int y0 = std::max( 0, int( std::floor( scaledClip.y ) ) );
+    const int x1 = std::min( m_width * m_scale, int( std::ceil( scaledClip.right() ) ) );
+    const int y1 = std::min( m_height * m_scale, int( std::ceil( scaledClip.bottom() ) ) );
+
+    for ( int y = y0; y < y1; ++y )
+    {
+        for ( int x = x0; x < x1; ++x )
+        {
+            if ( roundedRectDistance( x + 0.5, y + 0.5, scaledClip, clip_radius * scale ) > 0.0 )
+            {
+                continue;
+            }
+            if ( std::hypot( ( x + 0.5 ) - centerX, ( y + 0.5 ) - centerY ) <= scaledRadius )
             {
                 blend( x, y, color );
             }
@@ -436,6 +511,67 @@ Canvas::strokeRoundedRect( const Rect& rect, double radius, double thickness, Co
 }
 
 void
+Canvas::strokeArc( double center_x,
+                   double center_y,
+                   double radius,
+                   double start_angle,
+                   double end_angle,
+                   double thickness,
+                   Color color )
+{
+    if ( radius <= 0.0 || thickness <= 0.0 || color.alpha == 0 )
+    {
+        return;
+    }
+
+    const double scale = double( m_scale );
+    const double scaledRadius = radius * scale;
+    const double half = thickness * scale / 2.0;
+    const double centerX = center_x * scale;
+    const double centerY = center_y * scale;
+
+    const int x0 = std::max( 0, int( std::floor( centerX - scaledRadius - half ) ) );
+    const int y0 = std::max( 0, int( std::floor( centerY - scaledRadius - half ) ) );
+    const int x1 = std::min( m_width * m_scale, int( std::ceil( centerX + scaledRadius + half ) ) );
+    const int y1 = std::min( m_height * m_scale, int( std::ceil( centerY + scaledRadius + half ) ) );
+
+    constexpr double kTwoPi = 6.283185307179586;
+    const auto normalize = []( double angle )
+    {
+        while ( angle < 0.0 )
+        {
+            angle += kTwoPi;
+        }
+        while ( angle >= kTwoPi )
+        {
+            angle -= kTwoPi;
+        }
+        return angle;
+    };
+    const double from = normalize( start_angle );
+    const double to = normalize( end_angle );
+
+    for ( int y = y0; y < y1; ++y )
+    {
+        for ( int x = x0; x < x1; ++x )
+        {
+            const double dx = ( x + 0.5 ) - centerX;
+            const double dy = ( y + 0.5 ) - centerY;
+            if ( std::abs( std::hypot( dx, dy ) - scaledRadius ) > half )
+            {
+                continue;
+            }
+            const double angle = normalize( std::atan2( dy, dx ) );
+            const bool inside = from <= to ? ( angle >= from && angle <= to ) : ( angle >= from || angle <= to );
+            if ( inside )
+            {
+                blend( x, y, color );
+            }
+        }
+    }
+}
+
+void
 Canvas::drawLine( double x1, double y1, double x2, double y2, double thickness, Color color )
 {
     if ( thickness <= 0 )
@@ -534,6 +670,8 @@ Canvas::image() const
     const int scale = m_supersample;
     const int stride = m_width * m_scale;
     const int outputWidth = m_width * m_renderScale;
+    const std::uint64_t samples = std::uint64_t( scale ) * std::uint64_t( scale );
+    const bool opaque = !m_translucent;
     for ( int y = 0; y < result.height(); ++y )
     {
         for ( int x = 0; x < outputWidth; ++x )
@@ -548,16 +686,40 @@ Canvas::image() const
                 {
                     const std::uint32_t value = m_pixels[ std::size_t( y * scale + dy ) * std::size_t( stride )
                                                           + std::size_t( x * scale + dx ) ];
-                    alpha += value >> 24;
-                    red += ( value >> 16 ) & 0xFF;
-                    green += ( value >> 8 ) & 0xFF;
-                    blue += value & 0xFF;
+                    if ( opaque )
+                    {
+                        red += ( value >> 16 ) & 0xFF;
+                        green += ( value >> 8 ) & 0xFF;
+                        blue += value & 0xFF;
+                    }
+                    else
+                    {
+                        const std::uint64_t sampleAlpha = value >> 24;
+                        alpha += sampleAlpha;
+                        red += ( ( value >> 16 ) & 0xFF ) * sampleAlpha;
+                        green += ( ( value >> 8 ) & 0xFF ) * sampleAlpha;
+                        blue += ( value & 0xFF ) * sampleAlpha;
+                    }
                 }
             }
-            const std::uint64_t samples = std::uint64_t( scale ) * std::uint64_t( scale );
-            result.m_pixels[ std::size_t( y ) * std::size_t( outputWidth ) + std::size_t( x ) ]
-                = ( std::uint32_t( alpha / samples ) << 24 ) | ( std::uint32_t( red / samples ) << 16 )
-                | ( std::uint32_t( green / samples ) << 8 ) | std::uint32_t( blue / samples );
+            std::uint32_t output;
+            if ( opaque )
+            {
+                output = 0xFF000000u | ( std::uint32_t( red / samples ) << 16 )
+                    | ( std::uint32_t( green / samples ) << 8 ) | std::uint32_t( blue / samples );
+            }
+            else
+            {
+                // Average premultiplied colour so transparent supersamples do
+                // not darken edges into a jagged fringe.
+                const std::uint64_t outputAlpha = alpha / samples;
+                const std::uint64_t outputRed = alpha > 0 ? red / alpha : 0;
+                const std::uint64_t outputGreen = alpha > 0 ? green / alpha : 0;
+                const std::uint64_t outputBlue = alpha > 0 ? blue / alpha : 0;
+                output = ( std::uint32_t( outputAlpha ) << 24 ) | ( std::uint32_t( outputRed ) << 16 )
+                    | ( std::uint32_t( outputGreen ) << 8 ) | std::uint32_t( outputBlue );
+            }
+            result.m_pixels[ std::size_t( y ) * std::size_t( outputWidth ) + std::size_t( x ) ] = output;
         }
     }
     return result;

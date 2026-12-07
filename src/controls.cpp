@@ -164,6 +164,20 @@ Button::paintSelf( Canvas& canvas ) const
         ink = withOpacity( ink, *computed.opacity );
     }
     drawCenteredText( canvas, contentRect( rect, computed, size ), m_text, size, ink, weight );
+
+    // BeerCSS wave: a currentColor circle grows from the centre while hovered
+    // and vanishes immediately while the button is pressed.
+    const double hovered = std::clamp( stateWeight( "hover" ), 0.0, 1.0 );
+    if ( hovered > 0.0 && !disabled && !hasState( "active" ) )
+    {
+        Color wave = ink;
+        const double alpha = double( wave.alpha ) / 255.0 * 0.1 * hovered;
+        wave.alpha = std::uint8_t( std::clamp( std::lround( alpha * 255.0 ), 0L, 255L ) );
+        const double waveRadius = std::hypot( rect.width, rect.height ) / 2.0 * hovered;
+        canvas.fillCircleInRoundedRect(
+            rect, radius, rect.x + rect.width / 2.0, rect.y + rect.height / 2.0, waveRadius, wave );
+    }
+
     paintFocusRing( canvas, rect, radius );
 }
 
@@ -185,11 +199,23 @@ Label::paintSelf( Canvas& canvas ) const
     const ComputedStyle& computed = style();
     const double size = fontSize();
     const int weight = computed.font_weight.value_or( 400 );
+    const double radius = radiusFor( computed, rect.height, size, 0 );
+    const double opacity = computed.opacity.value_or( 1.0 );
 
+    // Labels carry card, chip and tooltip surfaces too, so they paint the same
+    // shadow and border layers as the other reference controls.
+    paintShadows( canvas, rect, radius, computed, size, opacity, false );
     if ( computed.background_color )
     {
-        const double radius = radiusFor( computed, rect.height, size, 0 );
         canvas.fillRoundedRect( rect, radius, *computed.background_color );
+    }
+    paintShadows( canvas, rect, radius, computed, size, opacity, true );
+
+    const double border = computed.border_width.value_or( 0 );
+    if ( border > 0 )
+    {
+        canvas.strokeRoundedRect(
+            rect, radius, border, computed.border_color.value_or( themeColor( "--border", { 0xD7, 0xDB, 0xE0 } ) ) );
     }
 
     Color ink = computed.color.value_or( themeColor( "--text", { 0x1F, 0x23, 0x28 } ) );
@@ -282,13 +308,30 @@ Switch::Switch()
 }
 
 void
+Switch::setIcon( std::optional< Icon > icon )
+{
+    m_icon = icon;
+}
+
+void
+Switch::setCheckedIcon( std::optional< Icon > icon )
+{
+    m_checked_icon = icon;
+}
+
+void
 Switch::paintSelf( Canvas& canvas ) const
 {
     const Rect rect = bounds();
     const double checked = std::clamp( stateWeight( "checked" ), 0.0, 1.0 );
+    const double hovered = std::clamp( stateWeight( "hover" ), 0.0, 1.0 );
+    const double pressed = std::clamp( stateWeight( "active" ), 0.0, 1.0 );
     const double trackHeight = std::min( rect.height, themeLength( "--switch-track-height", 24.0 ) );
     const double trackWidth = std::min( rect.width, themeLength( "--switch-track-width", 44.0 ) );
-    const Rect track { rect.x, rect.y + ( rect.height - trackHeight ) / 2.0, trackWidth, trackHeight };
+    const Rect track { rect.x + ( rect.width - trackWidth ) / 2.0,
+                       rect.y + ( rect.height - trackHeight ) / 2.0,
+                       trackWidth,
+                       trackHeight };
 
     const Color trackColor = mix( themeColor( "--switch-track", { 0xC9, 0xCE, 0xD5 } ),
                                   themeColor( "--highlight", { 0x3B, 0x82, 0xF6 } ),
@@ -298,13 +341,47 @@ Switch::paintSelf( Canvas& canvas ) const
     const double handleSize = std::min( trackHeight - 4.0, themeLength( "--switch-thumb-size", trackHeight - 4.0 ) );
     const double margin = ( trackHeight - handleSize ) / 2.0;
     const double travel = trackWidth - handleSize - margin * 2.0;
-    const double handleX = track.x + margin + travel * checked;
-    const Rect handle { handleX, track.y + margin, handleSize, handleSize };
+    const double centerX = track.x + margin + handleSize / 2.0 + travel * checked;
+    const double centerY = track.y + trackHeight / 2.0;
+
+    // BeerCSS shows a soft state layer around the knob on hover.
+    if ( hovered > 0.0 )
+    {
+        const double haloSize = handleSize + 16.0;
+        Color halo = themeColor( "--active", { 0x80, 0x80, 0x80, 0x31 } );
+        halo.alpha = std::uint8_t( std::clamp( std::lround( double( halo.alpha ) * hovered ), 0L, 255L ) );
+        const Rect haloRect { centerX - haloSize / 2.0, centerY - haloSize / 2.0, haloSize, haloSize };
+        canvas.fillRoundedRect( haloRect, haloSize / 2.0, halo );
+    }
+
+    // Pressing grows the knob to 1.2x, as the BeerCSS active state does.
+    const double knobSize = handleSize * ( 1.0 + 0.2 * pressed );
+    const Rect handle { centerX - knobSize / 2.0, centerY - knobSize / 2.0, knobSize, knobSize };
     const Color handleColor
         = mix( themeColor( "--switch-handle", { 0xFF, 0xFF, 0xFF } ),
                themeColor( "--switch-handle-on", themeColor( "--switch-handle", { 0xFF, 0xFF, 0xFF } ) ),
                checked );
-    canvas.fillRoundedRect( handle, handleSize / 2.0, handleColor );
+    canvas.fillRoundedRect( handle, knobSize / 2.0, handleColor );
+
+    // BeerCSS `.switch.icon` shows the custom glyph while off and switches it
+    // to a check mark while on; a plain switch shows the check when on.
+    if ( m_icon )
+    {
+        const bool on = hasState( "checked" );
+        const Icon glyph = on ? m_checked_icon.value_or( *m_icon ) : *m_icon;
+        const Color offInk = themeColor( "--switch-icon", { 0xE7, 0xE0, 0xEB } );
+        const Color onInk = themeColor( "--switch-icon-on", themeColor( "--primary", { 0x3B, 0x82, 0xF6 } ) );
+        const double iconSize = knobSize * 0.66;
+        const Rect iconBox { centerX - iconSize / 2.0, centerY - iconSize / 2.0, iconSize, iconSize };
+        drawIcon( canvas, glyph, iconBox, mix( offInk, onInk, checked ), handleColor );
+    }
+    else if ( checked > 0.0 )
+    {
+        const Color ink = withOpacity( themeColor( "--primary", { 0x3B, 0x82, 0xF6 } ), checked );
+        const double iconSize = knobSize * 0.7;
+        const Rect iconBox { centerX - iconSize / 2.0, centerY - iconSize / 2.0, iconSize, iconSize };
+        drawIcon( canvas, Icon::Check, iconBox, ink, handleColor );
+    }
 
     paintFocusRing( canvas, track, trackHeight / 2.0 );
 }
@@ -334,16 +411,35 @@ TextField::paintSelf( Canvas& canvas ) const
     const double size = fontSize();
     const int weight = computed.font_weight.value_or( 400 );
     const double radius = radiusFor( computed, rect.height, size, themeLength( "--radius-medium", 8 ) );
+    const auto hasClass = [ this ]( std::string_view name )
+    {
+        const auto& classes = styleClasses();
+        return std::find( classes.begin(), classes.end(), name ) != classes.end();
+    };
+    const bool outlined = hasClass( "border" );
+    const bool round = hasClass( "round" );
+    const bool focused = hasState( "focus" );
 
     paintShadows( canvas, rect, radius, computed, size, computed.opacity.value_or( 1.0 ), false );
-    canvas.fillRoundedRect(
-        rect, radius, computed.background_color.value_or( themeColor( "--field-background", { 0xFF, 0xFF, 0xFF } ) ) );
+    if ( computed.background_color && computed.background_color->alpha > 0 )
+    {
+        canvas.fillRoundedRect( rect, radius, *computed.background_color );
+    }
     paintShadows( canvas, rect, radius, computed, size, computed.opacity.value_or( 1.0 ), true );
-    const double border = computed.border_width.value_or( 1 );
+    const double border = computed.border_width.value_or( 0 );
     if ( border > 0 )
     {
         canvas.strokeRoundedRect(
             rect, radius, border, computed.border_color.value_or( themeColor( "--border", { 0xD7, 0xDB, 0xE0 } ) ) );
+    }
+    // BeerCSS's filled field has no outline, only a bottom indicator; rounded
+    // and outlined fields use their border or elevation instead.
+    if ( !outlined && !round )
+    {
+        const Color indicator
+            = focused ? themeColor( "--primary", { 0x67, 0x50, 0xA4 } )
+                      : themeColor( "--border", { 0xD7, 0xDB, 0xE0 } );
+        canvas.fillRect( { rect.x, rect.bottom() - 1.0, rect.width, 1.0 }, indicator );
     }
 
     const bool empty = m_text.empty();
@@ -356,7 +452,8 @@ TextField::paintSelf( Canvas& canvas ) const
         const double ascent = canvas.ascent( size, weight );
         const double descent = canvas.descent( size, weight );
         const double baseline = content.y + ( content.height + ascent - descent ) / 2.0;
-        const double textX = computed.padding.left ? content.x : rect.x + themeLength( "--field-padding", 10.0 );
+        const double inset = themeLength( "--field-padding", 15.0 );
+        const double textX = computed.padding.left ? content.x : rect.x + inset;
         canvas.drawText( textX, baseline, text, size, ink, weight );
     }
 

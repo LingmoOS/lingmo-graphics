@@ -31,6 +31,25 @@ Declare variables on `:root` and override them for the dark variant:
 Variables may reference other variables: `--ink: var(--text, #000000);`.
 Cycles are detected and do not hang.
 
+### Host variables and the system accent
+
+A host can inject variables that win over the sheet's `:root` declarations in
+both light and dark mode. The desktop uses this to make `--primary` follow the
+system accent colour:
+
+```cpp
+render::StyleContext context( sheet, dark, {
+    { "--primary", "#3385ff" },
+    { "--primary-hover", "#2f7ae8" },
+} );
+context.setVariables( { { "--primary", "#ff5c6d" } } );  // live update
+```
+
+`StyleResolver` and `Theme::fromStyleSheet()` accept the same override map, and
+variables that reference an overridden name (`--highlight: var(--primary)`)
+resolve to the new value. Widgets see the change on their next paint because
+`StyleContext::generation()` increments.
+
 ## Selectors
 
 - `Button` — by type
@@ -211,19 +230,27 @@ split their tokens and widgets across files.
 
 ## Transitions
 
-`transition` animates the properties above when a widget's states change, so a
-hover or focus layer fades instead of switching:
+`transition` animates colours, background, border colour/width/radius, font
+size/weight, opacity and `transform` when a widget's states change, so a hover
+or focus layer fades or moves instead of switching:
 
 ```css
 Button {
     background-color: var(--primary);
-    transition: background-color 200ms ease, color 200ms ease;
+    transition: background-color 200ms ease, transform 300ms ease;
 }
 
 Button:hover {
     background-color: var(--primary-hover);
+    transform: translateY(-1px);
 }
 ```
+
+`transform` lists interpolate function by function when both sides use the same
+kinds; a state without a transform interpolates towards the identity. Lists
+with different kinds or lengths switch discretely. Layout properties such as
+`padding`, `width` and `height` are not animated because the reference tree has
+no layout pass.
 
 Durations are `ms` or `s`; the timing function accepts `linear`, `ease`,
 `ease-in`, `ease-out`, `ease-in-out`, `cubic-bezier(x1, y1, x2, y2)`,
@@ -278,6 +305,10 @@ use `infinite` deliberately.
 | `--field-background`, `--border` | Inputs and outlines |
 | `--placeholder-text` | Empty input text |
 | `--switch-track`, `--switch-handle` | Switches |
+| `--switch-handle-on`, `--switch-thumb-size` | Checked knob and its size |
+| `--switch-icon`, `--switch-icon-on` | Custom knob icon (off/on states) |
+| `--active` | Hover halo behind a switch knob |
+| `--primary` | Check mark inside a checked switch knob |
 | `--radius-small`, `--radius-medium` | Corner radii |
 | `--font-size` | Default text size |
 

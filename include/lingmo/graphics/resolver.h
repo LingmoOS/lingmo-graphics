@@ -28,7 +28,10 @@ struct ResolvedKeyframeStep
 class StyleResolver
 {
 public:
-    StyleResolver( const StyleSheet& sheet, const StyleNode& root, bool reduced_motion = false );
+    StyleResolver( const StyleSheet& sheet,
+                   const StyleNode& root,
+                   bool reduced_motion = false,
+                   std::map< std::string, std::string > overrides = {} );
 
     ComputedStyle compute( const StyleNode& node ) const;
 
@@ -45,6 +48,9 @@ private:
     bool m_dark = false;
     bool m_reduced_motion = false;
     std::map< std::string, std::string > m_variables;
+    // Host-provided variables (for example the system accent) that win over
+    // the sheet's own :root declarations.
+    std::map< std::string, std::string > m_overrides;
 };
 
 }  // namespace Lingmo::render

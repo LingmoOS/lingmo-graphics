@@ -1,5 +1,43 @@
 # Changelog
 
+## Unreleased
+
+- Built-in vector icon set: `Icon::{Check, Close, Wifi, Bluetooth, Moon}`,
+  `iconFromName()`, `drawIcon()` and `Canvas::strokeArc()`. Controls no longer
+  need an icon font for their glyphs.
+- `Switch::setIcon()` paints a custom knob icon in both states, mirroring
+  BeerCSS's `.switch.icon` markup; without an icon the knob keeps the
+  check-when-on behaviour. `setCheckedIcon()` optionally swaps the glyph while
+  on (the demo's close switch turns into a check) without affecting other
+  icons.
+- Text fields follow BeerCSS's input structure: the default field is a
+  transparent surface with a bottom indicator that turns primary on focus,
+  `.fill` adds the container background, `.border` draws the outline and
+  `.round` is a raised pill. The previous uniform box plus inset shadow is gone.
+- Buttons implement the BeerCSS wave: a 10% currentColor circle grows from the
+  centre while hovered and clears while pressed (`Canvas::fillCircleInRoundedRect()`).
+- Host variable overrides: `StyleContext`, `StyleResolver` and
+  `Theme::fromStyleSheet()` accept a variable map that wins over the sheet's
+  `:root` declarations in both colour modes, so a desktop accent colour can
+  drive `--primary`, `--highlight` and their derivatives.
+- `transform` joined the animatable properties: transition and keyframe lists
+  interpolate function by function, falling back to the identity transform
+  when a state has none.
+- The checked `Switch` knob now paints a check mark in `--primary`, matching
+  the BeerCSS switch instead of a plain circle.
+- `Switch` gained the BeerCSS interaction states: a `--active` halo while
+  hovered and a 1.2x knob scale while pressed, both driven by
+  `Widget::stateWeight()` so they animate with the theme's transition.
+- The demo derives the Material You dark palette from the accent with a light
+  `--primary` and dark `--on-primary`, so checked knobs stay dark like the
+  BeerCSS reference.
+- `Canvas::image()` averages premultiplied colour, removing dark fringes on
+  anti-aliased edges of transparent canvases.
+- Faster painting: opaque `blend()` fast path, rounded-rect fills that skip
+  distance maths outside the corners and a cheap downsample path for opaque
+  canvases. Animated frames can render at 2x supersampling while idle frames
+  stay at 3x.
+
 ## 0.3.0
 
 - `transform` parsing and rendering: `translate()`/`translateX()`/

@@ -10,10 +10,12 @@ namespace Lingmo::render
 {
 
 Theme
-Theme::fromStyleSheet( const StyleSheet& sheet, bool dark )
+Theme::fromStyleSheet( const StyleSheet& sheet,
+                       bool dark,
+                       const std::map< std::string, std::string >& overrides )
 {
     const StyleNode root = StyleNode::root( dark );
-    const StyleResolver resolver( sheet, root );
+    const StyleResolver resolver( sheet, root, false, overrides );
     Theme theme;
     theme.m_variables = resolver.variables();
     return theme;

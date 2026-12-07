@@ -39,6 +39,7 @@ if (LINGMO_GRAPHICS_BUILD_REFERENCE)
         canvas.cpp
         image.cpp
         text_engine.cpp
+        icon.cpp
         style_context.cpp
         widget.cpp
         controls.cpp)

@@ -1376,10 +1376,14 @@ struct AnimationBuilder
 
 }  // namespace
 
-StyleResolver::StyleResolver( const StyleSheet& sheet, const StyleNode& root, bool reduced_motion )
+StyleResolver::StyleResolver( const StyleSheet& sheet,
+                              const StyleNode& root,
+                              bool reduced_motion,
+                              std::map< std::string, std::string > overrides )
     : m_sheet( &sheet )
     , m_dark( root.hasClass( "dark" ) || root.hasState( "dark" ) )
     , m_reduced_motion( reduced_motion )
+    , m_overrides( std::move( overrides ) )
 {
     std::map< std::string, std::string > declared;
     for ( const auto& [ specificity, rule ] : orderedRules( sheet, root, m_dark, m_reduced_motion ) )
@@ -1392,6 +1396,10 @@ StyleResolver::StyleResolver( const StyleSheet& sheet, const StyleNode& root, bo
                 declared[ declaration.property ] = declaration.value;
             }
         }
+    }
+    for ( const auto& [ name, value ] : m_overrides )
+    {
+        declared[ name ] = value;
     }
     for ( const auto& [ name, value ] : declared )
     {
@@ -1438,6 +1446,11 @@ StyleResolver::compute( const StyleNode& node ) const
                 }
             }
         }
+    }
+    // The host's variables stay authoritative even when a node redeclares them.
+    for ( const auto& [ name, value ] : m_overrides )
+    {
+        declared[ name ] = value;
     }
 
     std::map< std::string, std::string > variables;

@@ -105,6 +105,138 @@ mixLength( Length from, Length to, double t )
     return { from.value + ( to.value - from.value ) * t, to.unit };
 }
 
+bool
+sameTransforms( const std::vector< TransformFunction >& a, const std::vector< TransformFunction >& b )
+{
+    if ( a.size() != b.size() )
+    {
+        return false;
+    }
+    for ( std::size_t i = 0; i < a.size(); ++i )
+    {
+        if ( a[ i ].kind != b[ i ].kind )
+        {
+            return false;
+        }
+        switch ( a[ i ].kind )
+        {
+        case TransformFunction::Kind::Translate:
+            if ( a[ i ].x != b[ i ].x || a[ i ].y != b[ i ].y )
+            {
+                return false;
+            }
+            break;
+        case TransformFunction::Kind::Scale:
+            if ( a[ i ].x.value != b[ i ].x.value || a[ i ].y.value != b[ i ].y.value )
+            {
+                return false;
+            }
+            break;
+        case TransformFunction::Kind::Rotate:
+            if ( a[ i ].angle != b[ i ].angle )
+            {
+                return false;
+            }
+            break;
+        case TransformFunction::Kind::Matrix:
+            if ( a[ i ].matrix != b[ i ].matrix )
+            {
+                return false;
+            }
+            break;
+        }
+    }
+    return true;
+}
+
+// The identity value of each function, used when a transition starts or ends
+// at `none` (CSS interpolates towards the identity transform).
+std::vector< TransformFunction >
+identityTransforms( const std::vector< TransformFunction >& source )
+{
+    std::vector< TransformFunction > result;
+    result.reserve( source.size() );
+    for ( const TransformFunction& function : source )
+    {
+        TransformFunction identity;
+        identity.kind = function.kind;
+        switch ( function.kind )
+        {
+        case TransformFunction::Kind::Translate:
+            identity.x = { 0, function.x.unit };
+            identity.y = { 0, function.y.unit };
+            break;
+        case TransformFunction::Kind::Scale:
+            identity.x = { 1, Length::Unit::None };
+            identity.y = { 1, Length::Unit::None };
+            break;
+        case TransformFunction::Kind::Rotate:
+            identity.angle = 0;
+            break;
+        case TransformFunction::Kind::Matrix:
+            identity.matrix = { 1, 0, 0, 1, 0, 0 };
+            break;
+        }
+        result.push_back( identity );
+    }
+    return result;
+}
+
+std::vector< TransformFunction >
+mixTransforms( const std::vector< TransformFunction >& from,
+               const std::vector< TransformFunction >& to,
+               double t )
+{
+    if ( from.empty() && to.empty() )
+    {
+        return { };
+    }
+
+    const std::vector< TransformFunction > fromIdentity = from.empty() ? identityTransforms( to ) : from;
+    const std::vector< TransformFunction > toIdentity = to.empty() ? identityTransforms( from ) : to;
+    if ( fromIdentity.size() != toIdentity.size() )
+    {
+        return t < 1.0 ? from : to;
+    }
+
+    std::vector< TransformFunction > result;
+    result.reserve( fromIdentity.size() );
+    for ( std::size_t i = 0; i < fromIdentity.size(); ++i )
+    {
+        const TransformFunction& start = fromIdentity[ i ];
+        const TransformFunction& end = toIdentity[ i ];
+        if ( start.kind != end.kind )
+        {
+            return t < 1.0 ? from : to;
+        }
+
+        TransformFunction step;
+        step.kind = start.kind;
+        switch ( start.kind )
+        {
+        case TransformFunction::Kind::Translate:
+            step.x = mixLength( start.x, end.x, t );
+            step.y = mixLength( start.y, end.y, t );
+            break;
+        case TransformFunction::Kind::Scale:
+            step.x = { start.x.value + ( end.x.value - start.x.value ) * t, Length::Unit::None };
+            step.y = { start.y.value + ( end.y.value - start.y.value ) * t, Length::Unit::None };
+            break;
+        case TransformFunction::Kind::Rotate:
+            step.angle = start.angle + ( end.angle - start.angle ) * t;
+            break;
+        case TransformFunction::Kind::Matrix:
+            for ( std::size_t j = 0; j < step.matrix.size(); ++j )
+            {
+                step.matrix[ j ] = start.matrix[ j ] + ( end.matrix[ j ] - start.matrix[ j ] ) * t;
+            }
+            break;
+        }
+        result.push_back( step );
+    }
+    return result;
+}
+
 double
 bezierCoordinate( double p1, double p2, double t )
 {
@@ -225,6 +357,10 @@ propertyChanged( const std::string& property, const ComputedStyle& from, const C
     {
         return from.opacity.value_or( 1.0 ) != to.opacity.value_or( 1.0 );
     }
+    if ( property == "transform" )
+    {
+        return !sameTransforms( from.transforms, to.transforms );
+    }
     return false;
 }
 
@@ -262,6 +398,12 @@ hasTargetValue( const std::string& property, const ComputedStyle& to )
     if ( property == "opacity" )
     {
         return to.opacity.has_value();
+    }
+    if ( property == "transform" )
+    {
+        // A transition back to `none` animates towards the identity matrix, so
+        // a missing target transform still runs.
+        return true;
     }
     return false;
 }
@@ -316,10 +458,15 @@ applyProperty( ComputedStyle& out,
         const double target = to.opacity.value_or( source );
         out.opacity = source + ( target - source ) * t;
     }
+    else if ( property == "transform" )
+    {
+        out.transforms = mixTransforms( from.transforms, to.transforms, t );
+    }
 }
 
 constexpr const char* kAnimatableProperties[] = {
-    "color", "background-color", "border-color", "border-radius", "border-width", "font-size", "font-weight", "opacity",
+    "color",       "background-color", "border-color", "border-radius", "border-width",
+    "font-size",   "font-weight",      "opacity",      "transform",
 };
 
 }  // namespace
