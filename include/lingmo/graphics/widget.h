@@ -3,10 +3,13 @@
 
 #pragma once
 
+#include <array>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "lingmo/graphics/computed_style.h"
@@ -35,6 +38,12 @@ public:
     void setStyleClasses( std::vector< std::string > classes );
     const std::vector< std::string >& styleClasses() const { return m_styleClasses; }
 
+    // Attributes feed attribute selectors such as `[disabled]`.
+    void setAttribute( std::string name, std::string value = { } );
+    void removeAttribute( std::string_view name );
+    bool hasAttribute( std::string_view name ) const;
+    const std::map< std::string, std::string >& attributes() const { return m_attributes; }
+
     void setState( std::string_view state, bool enabled );
     bool hasState( std::string_view state ) const;
 
@@ -49,6 +58,16 @@ public:
 
     const ComputedStyle& style() const;
 
+    // Advances `transition` animations by the wall time since the last call.
+    // The widget and its children are updated; call it once per rendered frame.
+    void advance( double seconds );
+    bool isAnimating() const;
+
+    // A state's transition weight: 0 when off, 1 when on, eased while the
+    // widget's transition runs. Controls use it for movement that CSS cannot
+    // express, such as a switch thumb crossing its track.
+    double stateWeight( std::string_view state ) const;
+
     virtual void paint( Canvas& canvas ) const;
 
 protected:
@@ -60,13 +79,49 @@ protected:
     void paintFocusRing( Canvas& canvas, const Rect& rect, double radius, double thickness = 2.0 ) const;
 
 private:
+    struct PropertyRun
+    {
+        std::string property;
+        double duration = 0;
+        double delay = 0;
+        double elapsed = 0;
+        std::array< double, 4 > timing { 0.25, 0.1, 0.25, 1.0 };
+        int steps = 0;
+        bool step_start = false;
+    };
+
+    struct StateRun
+    {
+        double value = 0;
+        double from = 0;
+        double to = 0;
+        double elapsed = 0;
+        double duration = 0;
+        std::array< double, 4 > timing { 0.25, 0.1, 0.25, 1.0 };
+        int steps = 0;
+        bool step_start = false;
+        bool running = false;
+    };
+
+    struct AnimationRun
+    {
+        AnimationSpec spec;
+        std::vector< std::pair< double, ComputedStyle > > steps;
+        double elapsed = 0;
+    };
+
     void invalidateStyle();
     void invalidateSubtree();
     void propagateContext();
+    void startPropertyRuns( const ComputedStyle& from, const ComputedStyle& to ) const;
+    const TransitionSpec* stateTransition() const;
+    void syncAnimations( const ComputedStyle& target ) const;
+    void applyAnimations( ComputedStyle& style ) const;
 
     std::string m_styleType = "Widget";
     std::string m_styleId;
     std::vector< std::string > m_styleClasses;
+    std::map< std::string, std::string > m_attributes;
     std::vector< std::string > m_states;
     Rect m_bounds;
     std::vector< std::unique_ptr< Widget > > m_children;
@@ -74,8 +129,14 @@ private:
     const StyleContext* m_context = nullptr;
 
     mutable ComputedStyle m_style;
+    mutable ComputedStyle m_targetStyle;
+    mutable ComputedStyle m_fromStyle;
+    mutable std::vector< PropertyRun > m_runs;
+    mutable std::vector< AnimationRun > m_animationRuns;
+    mutable bool m_hasComputedStyle = false;
     mutable bool m_styleValid = false;
     mutable std::uint64_t m_styleGeneration = 0;
+    std::map< std::string, StateRun > m_stateRuns;
 };
 
 }  // namespace Lingmo::render

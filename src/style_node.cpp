@@ -25,6 +25,12 @@ StyleNode::hasState( std::string_view name ) const
     return states.contains( std::string( name ) );
 }
 
+bool
+StyleNode::hasAttribute( std::string_view name ) const
+{
+    return attributes.contains( std::string( name ) );
+}
+
 StyleNode
 StyleNode::root( bool dark )
 {

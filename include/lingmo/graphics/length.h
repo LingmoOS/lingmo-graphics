@@ -9,8 +9,9 @@
 namespace Lingmo::render
 {
 
-// A CSS length. Percentages resolve against a supplied basis, em against a
-// supplied font size.
+// A CSS length. Percentages resolve against a supplied basis; em and rem
+// against a supplied font size (rem uses the root size, which reference
+// widgets approximate with the element's).
 struct Length
 {
     enum class Unit
@@ -19,6 +20,7 @@ struct Length
         Pixels,
         Percent,
         Em,
+        Rem,
     };
 
     double value = 0;

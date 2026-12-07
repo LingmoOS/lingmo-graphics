@@ -4,6 +4,9 @@
 #include "lingmo/graphics/widget.h"
 
 #include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
 #include <utility>
 
 #include "lingmo/graphics/canvas.h"
@@ -11,6 +14,250 @@
 
 namespace Lingmo::render
 {
+
+namespace
+{
+
+constexpr Color kTransparent { 0, 0, 0, 0 };
+
+Color
+mixColor( Color from, Color to, double t )
+{
+    const auto mix = [ t ]( std::uint8_t a, std::uint8_t b )
+    {
+        return std::uint8_t( std::lround( double( a ) + ( double( b ) - double( a ) ) * t ) );
+    };
+    return { mix( from.red, to.red ), mix( from.green, to.green ), mix( from.blue, to.blue ), mix( from.alpha, to.alpha ) };
+}
+
+Length
+mixLength( Length from, Length to, double t )
+{
+    if ( from.unit != to.unit )
+    {
+        return t < 1.0 ? from : to;
+    }
+    return { from.value + ( to.value - from.value ) * t, to.unit };
+}
+
+double
+bezierCoordinate( double p1, double p2, double t )
+{
+    const double u = 1.0 - t;
+    return 3.0 * u * u * t * p1 + 3.0 * u * t * t * p2 + t * t * t;
+}
+
+// Solves the timing function's x for t, then returns its y.
+double
+cubicBezier( const std::array< double, 4 >& points, double x )
+{
+    if ( x <= 0 )
+    {
+        return 0;
+    }
+    if ( x >= 1 )
+    {
+        return 1;
+    }
+
+    double low = 0;
+    double high = 1;
+    double t = x;
+    for ( int i = 0; i < 24; ++i )
+    {
+        const double current = bezierCoordinate( points[ 0 ], points[ 2 ], t );
+        if ( std::abs( current - x ) < 1e-5 )
+        {
+            break;
+        }
+        if ( current < x )
+        {
+            low = t;
+        }
+        else
+        {
+            high = t;
+        }
+        t = ( low + high ) / 2.0;
+    }
+    return bezierCoordinate( points[ 1 ], points[ 3 ], t );
+}
+
+double
+easeValue( const std::array< double, 4 >& points, int steps, bool stepStart, double t )
+{
+    if ( steps > 0 )
+    {
+        if ( t <= 0 )
+        {
+            return stepStart ? 1.0 / steps : 0.0;
+        }
+        if ( t >= 1 )
+        {
+            return 1.0;
+        }
+        const double value
+            = stepStart ? std::floor( t * steps + 1.0 ) / steps : std::floor( t * steps ) / steps;
+        return std::clamp( value, 0.0, 1.0 );
+    }
+    return cubicBezier( points, t );
+}
+
+bool
+sameColor( const std::optional< Color >& a, const std::optional< Color >& b )
+{
+    return a.value_or( kTransparent ) == b.value_or( kTransparent );
+}
+
+bool
+sameLength( const std::optional< Length >& a, const std::optional< Length >& b )
+{
+    if ( a.has_value() != b.has_value() )
+    {
+        return false;
+    }
+    return !a || *a == *b;
+}
+
+bool
+sameNumber( const std::optional< double >& a, const std::optional< double >& b )
+{
+    return a.value_or( 0 ) == b.value_or( 0 );
+}
+
+bool
+propertyChanged( const std::string& property, const ComputedStyle& from, const ComputedStyle& to )
+{
+    if ( property == "color" )
+    {
+        return !sameColor( from.color, to.color );
+    }
+    if ( property == "background-color" )
+    {
+        return !sameColor( from.background_color, to.background_color );
+    }
+    if ( property == "border-color" )
+    {
+        return !sameColor( from.border_color, to.border_color );
+    }
+    if ( property == "border-radius" )
+    {
+        return !sameLength( from.border_radius, to.border_radius );
+    }
+    if ( property == "border-width" )
+    {
+        return !sameNumber( from.border_width, to.border_width );
+    }
+    if ( property == "font-size" )
+    {
+        return !sameLength( from.font_size, to.font_size );
+    }
+    if ( property == "font-weight" )
+    {
+        return from.font_weight != to.font_weight;
+    }
+    if ( property == "opacity" )
+    {
+        return from.opacity.value_or( 1.0 ) != to.opacity.value_or( 1.0 );
+    }
+    return false;
+}
+
+bool
+hasTargetValue( const std::string& property, const ComputedStyle& to )
+{
+    if ( property == "color" )
+    {
+        return to.color.has_value();
+    }
+    if ( property == "background-color" )
+    {
+        return to.background_color.has_value();
+    }
+    if ( property == "border-color" )
+    {
+        return to.border_color.has_value();
+    }
+    if ( property == "border-radius" )
+    {
+        return to.border_radius.has_value();
+    }
+    if ( property == "border-width" )
+    {
+        return to.border_width.has_value();
+    }
+    if ( property == "font-size" )
+    {
+        return to.font_size.has_value();
+    }
+    if ( property == "font-weight" )
+    {
+        return to.font_weight.has_value();
+    }
+    if ( property == "opacity" )
+    {
+        return to.opacity.has_value();
+    }
+    return false;
+}
+
+void
+applyProperty( ComputedStyle& out,
+               const std::string& property,
+               const ComputedStyle& from,
+               const ComputedStyle& to,
+               double t )
+{
+    if ( property == "color" )
+    {
+        out.color = mixColor( from.color.value_or( kTransparent ), to.color.value_or( kTransparent ), t );
+    }
+    else if ( property == "background-color" )
+    {
+        out.background_color
+            = mixColor( from.background_color.value_or( kTransparent ), to.background_color.value_or( kTransparent ), t );
+    }
+    else if ( property == "border-color" )
+    {
+        out.border_color
+            = mixColor( from.border_color.value_or( kTransparent ), to.border_color.value_or( kTransparent ), t );
+    }
+    else if ( property == "border-radius" )
+    {
+        const Length target = to.border_radius.value_or( Length { } );
+        const Length source = from.border_radius.value_or( Length { 0, target.unit } );
+        out.border_radius = mixLength( source, target, t );
+    }
+    else if ( property == "border-width" )
+    {
+        const double source = from.border_width.value_or( 0 );
+        out.border_width = source + ( to.border_width.value_or( source ) - source ) * t;
+    }
+    else if ( property == "font-size" )
+    {
+        const Length target = to.font_size.value_or( Length { } );
+        const Length source = from.font_size.value_or( Length { 0, target.unit } );
+        out.font_size = mixLength( source, target, t );
+    }
+    else if ( property == "font-weight" )
+    {
+        const int source = from.font_weight.value_or( to.font_weight.value_or( 400 ) );
+        const int target = to.font_weight.value_or( source );
+        out.font_weight = int( std::lround( source + ( target - source ) * t ) );
+    }
+    else if ( property == "opacity" )
+    {
+        const double source = from.opacity.value_or( 1.0 );
+        const double target = to.opacity.value_or( source );
+        out.opacity = source + ( target - source ) * t;
+    }
+}
+
+constexpr const char* kAnimatableProperties[] = {
+    "color", "background-color", "border-color", "border-radius", "border-width", "font-size", "font-weight", "opacity",
+};
+
+}  // namespace
 
 void
 Widget::setStyleType( std::string type )
@@ -41,20 +288,106 @@ Widget::setStyleClasses( std::vector< std::string > classes )
 }
 
 void
+Widget::setAttribute( std::string name, std::string value )
+{
+    m_attributes[ std::move( name ) ] = std::move( value );
+    invalidateSubtree();
+}
+
+void
+Widget::removeAttribute( std::string_view name )
+{
+    m_attributes.erase( std::string( name ) );
+    invalidateSubtree();
+}
+
+bool
+Widget::hasAttribute( std::string_view name ) const
+{
+    return m_attributes.contains( std::string( name ) );
+}
+
+void
 Widget::setState( std::string_view state, bool enabled )
 {
     const std::string name( state );
     const auto found = std::find( m_states.begin(), m_states.end(), name );
-    if ( enabled && found == m_states.end() )
+    if ( enabled == ( found != m_states.end() ) )
+    {
+        return;
+    }
+    if ( enabled )
     {
         m_states.push_back( name );
-        invalidateSubtree();
     }
-    else if ( !enabled && found != m_states.end() )
+    else
     {
         m_states.erase( found );
-        invalidateSubtree();
     }
+    // Disabled is reflected as an attribute, as in the DOM, so ported themes
+    // that use [disabled] keep working.
+    if ( name == "disabled" )
+    {
+        if ( enabled )
+        {
+            m_attributes[ "disabled" ] = std::string();
+        }
+        else
+        {
+            m_attributes.erase( "disabled" );
+        }
+    }
+    invalidateSubtree();
+
+    // Animate the state's weight with the widget's own transition. Controls
+    // read it for movement CSS cannot express.
+    StateRun& run = m_stateRuns[ name ];
+    run.from = run.value;
+    run.to = enabled ? 1.0 : 0.0;
+    run.elapsed = 0;
+    run.running = false;
+    if ( const TransitionSpec* transition = stateTransition() )
+    {
+        run.duration = transition->duration;
+        run.timing = transition->timing;
+        run.steps = transition->timing_steps;
+        run.step_start = transition->timing_step_start;
+        run.running = run.duration > 0 && run.from != run.to;
+    }
+    if ( !run.running )
+    {
+        run.value = run.to;
+    }
+}
+
+const TransitionSpec*
+Widget::stateTransition() const
+{
+    const ComputedStyle& computed = style();
+    const TransitionSpec* result = nullptr;
+    for ( const TransitionSpec& transition : computed.transitions )
+    {
+        if ( transition.duration <= 0 )
+        {
+            continue;
+        }
+        if ( !result || transition.duration > result->duration )
+        {
+            result = &transition;
+        }
+    }
+    return result;
+}
+
+double
+Widget::stateWeight( std::string_view state ) const
+{
+    const auto found = m_stateRuns.find( std::string( state ) );
+    if ( found != m_stateRuns.end() )
+    {
+        return found->second.value;
+    }
+    return hasState( state ) ? 1.0 : 0.0;
 }
 
 bool
@@ -98,6 +431,11 @@ Widget::style() const
     if ( !m_context )
     {
         m_style = { };
+        m_targetStyle = { };
+        m_fromStyle = { };
+        m_runs.clear();
+        m_animationRuns.clear();
+        m_hasComputedStyle = false;
         m_styleValid = true;
         m_styleGeneration = 0;
         return m_style;
@@ -117,6 +455,7 @@ Widget::style() const
         ancestor.type = current->m_styleType;
         ancestor.id = current->m_styleId;
         ancestor.classes = current->m_styleClasses;
+        ancestor.attributes = current->m_attributes;
         for ( const std::string& state : current->m_states )
         {
             ancestor.states.insert( state );
@@ -129,10 +468,287 @@ Widget::style() const
         chain[ i ].parent = &chain[ i - 1 ];
     }
 
-    m_style = m_context->resolver().compute( chain.back() );
+    const ComputedStyle previous = m_hasComputedStyle ? m_style : ComputedStyle { };
+    m_targetStyle = m_context->resolver().compute( chain.back() );
+    m_runs.clear();
+    if ( m_hasComputedStyle )
+    {
+        startPropertyRuns( previous, m_targetStyle );
+    }
+    syncAnimations( m_targetStyle );
+
+    if ( m_runs.empty() )
+    {
+        m_style = m_targetStyle;
+    }
+    else
+    {
+        // Start at the old values; advance() walks towards the target.
+        m_fromStyle = previous;
+        m_style = previous;
+        m_style.custom_properties = m_targetStyle.custom_properties;
+        m_style.transitions = m_targetStyle.transitions;
+        m_style.animations = m_targetStyle.animations;
+    }
+    applyAnimations( m_style );
+
+    m_hasComputedStyle = true;
     m_styleGeneration = m_context->generation();
     m_styleValid = true;
     return m_style;
+}
+
+void
+Widget::syncAnimations( const ComputedStyle& target ) const
+{
+    m_animationRuns.clear();
+    if ( !m_context )
+    {
+        return;
+    }
+
+    for ( const AnimationSpec& spec : target.animations )
+    {
+        if ( spec.name.empty() || spec.name == "none" || spec.duration <= 0 )
+        {
+            continue;
+        }
+        std::vector< ResolvedKeyframeStep > steps
+            = m_context->resolver().resolveKeyframes( spec.name, target.custom_properties );
+        if ( steps.empty() )
+        {
+            continue;
+        }
+
+        AnimationRun run;
+        run.spec = spec;
+        for ( ResolvedKeyframeStep& step : steps )
+        {
+            run.steps.emplace_back( step.offset, std::move( step.style ) );
+        }
+        m_animationRuns.push_back( std::move( run ) );
+    }
+}
+
+void
+Widget::applyAnimations( ComputedStyle& style ) const
+{
+    for ( const AnimationRun& run : m_animationRuns )
+    {
+        const AnimationSpec& spec = run.spec;
+        double local = run.elapsed - spec.delay;
+        if ( local < 0 )
+        {
+            if ( !spec.fill_backwards )
+            {
+                continue;
+            }
+            local = 0;
+        }
+
+        const double duration = std::max( spec.duration, 1e-9 );
+        double position = local / duration;
+        if ( std::isfinite( spec.iterations ) && position >= spec.iterations )
+        {
+            if ( !spec.fill_forwards )
+            {
+                continue;
+            }
+            position = spec.iterations;
+        }
+
+        double iteration = std::floor( position );
+        double fraction = position - iteration;
+        if ( std::isfinite( spec.iterations ) && iteration >= spec.iterations )
+        {
+            iteration = std::max( 0.0, spec.iterations - 1.0 );
+            fraction = 1.0;
+        }
+
+        const bool odd = std::fmod( iteration, 2.0 ) >= 1.0;
+        if ( spec.reverse != ( spec.alternate && odd ) )
+        {
+            fraction = 1.0 - fraction;
+        }
+        const double eased = easeValue( spec.timing, spec.timing_steps, spec.timing_step_start, fraction );
+
+        for ( const char* property : kAnimatableProperties )
+        {
+            const std::pair< double, ComputedStyle >* before = nullptr;
+            const std::pair< double, ComputedStyle >* after = nullptr;
+            for ( const auto& step : run.steps )
+            {
+                if ( !hasTargetValue( property, step.second ) )
+                {
+                    continue;
+                }
+                if ( step.first <= eased + 1e-9 )
+                {
+                    before = &step;
+                }
+                else
+                {
+                    after = &step;
+                    break;
+                }
+            }
+            if ( !before && !after )
+            {
+                continue;
+            }
+            if ( !before )
+            {
+                applyProperty( style, property, after->second, after->second, 0 );
+                continue;
+            }
+            if ( !after )
+            {
+                applyProperty( style, property, before->second, before->second, 0 );
+                continue;
+            }
+            const double span = std::max( after->first - before->first, 1e-9 );
+            const double t = std::clamp( ( eased - before->first ) / span, 0.0, 1.0 );
+            applyProperty( style, property, before->second, after->second, t );
+        }
+    }
+}
+
+void
+Widget::startPropertyRuns( const ComputedStyle& from, const ComputedStyle& to ) const
+{
+    for ( const TransitionSpec& transition : to.transitions )
+    {
+        if ( transition.duration <= 0 || transition.property == "none" )
+        {
+            continue;
+        }
+        for ( const char* property : kAnimatableProperties )
+        {
+            if ( transition.property != "all" && transition.property != property )
+            {
+                continue;
+            }
+            const bool alreadyRunning = std::any_of( m_runs.begin(),
+                                                     m_runs.end(),
+                                                     [ property ]( const PropertyRun& run )
+                                                     { return run.property == property; } );
+            if ( alreadyRunning || !hasTargetValue( property, to ) || !propertyChanged( property, from, to ) )
+            {
+                continue;
+            }
+            PropertyRun run;
+            run.property = property;
+            run.duration = transition.duration;
+            run.delay = transition.delay;
+            run.timing = transition.timing;
+            run.steps = transition.timing_steps;
+            run.step_start = transition.timing_step_start;
+            m_runs.push_back( std::move( run ) );
+        }
+    }
+}
+
+void
+Widget::advance( double seconds )
+{
+    // Make sure a pending state change has set up its runs.
+    (void)style();
+
+    if ( !m_runs.empty() )
+    {
+        for ( PropertyRun& run : m_runs )
+        {
+            run.elapsed += seconds;
+        }
+
+        m_style = m_targetStyle;
+        for ( const PropertyRun& run : m_runs )
+        {
+            const double local = run.elapsed - run.delay;
+            const double fraction
+                = local <= 0 ? 0.0 : ( run.duration <= 0 ? 1.0 : std::clamp( local / run.duration, 0.0, 1.0 ) );
+            applyProperty(
+                m_style, run.property, m_fromStyle, m_targetStyle, easeValue( run.timing, run.steps, run.step_start, fraction ) );
+        }
+
+        m_runs.erase( std::remove_if( m_runs.begin(),
+                                      m_runs.end(),
+                                      []( const PropertyRun& run )
+                                      { return run.elapsed >= run.delay + run.duration; } ),
+                      m_runs.end() );
+        if ( m_runs.empty() )
+        {
+            m_style = m_targetStyle;
+        }
+    }
+
+    for ( AnimationRun& run : m_animationRuns )
+    {
+        run.elapsed += seconds;
+    }
+    if ( !m_animationRuns.empty() )
+    {
+        if ( m_runs.empty() )
+        {
+            m_style = m_targetStyle;
+        }
+        applyAnimations( m_style );
+    }
+
+    for ( auto& [ name, run ] : m_stateRuns )
+    {
+        (void)name;
+        if ( !run.running )
+        {
+            continue;
+        }
+        run.elapsed += seconds;
+        const double fraction = run.duration > 0 ? std::clamp( run.elapsed / run.duration, 0.0, 1.0 ) : 1.0;
+        run.value = run.from + ( run.to - run.from ) * easeValue( run.timing, run.steps, run.step_start, fraction );
+        if ( fraction >= 1.0 )
+        {
+            run.value = run.to;
+            run.running = false;
+        }
+    }
+
+    for ( const std::unique_ptr< Widget >& child : m_children )
+    {
+        child->advance( seconds );
+    }
+}
+
+bool
+Widget::isAnimating() const
+{
+    if ( !m_runs.empty() )
+    {
+        return true;
+    }
+    for ( const AnimationRun& run : m_animationRuns )
+    {
+        if ( std::isinf( run.spec.iterations )
+             || run.elapsed < run.spec.delay + run.spec.duration * run.spec.iterations )
+        {
+            return true;
+        }
+    }
+    for ( const auto& [ name, run ] : m_stateRuns )
+    {
+        (void)name;
+        if ( run.running )
+        {
+            return true;
+        }
+    }
+    for ( const std::unique_ptr< Widget >& child : m_children )
+    {
+        if ( child->isAnimating() )
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 void

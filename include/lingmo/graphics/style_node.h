@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <map>
 #include <set>
 #include <string>
 #include <string_view>
@@ -19,10 +20,12 @@ struct StyleNode
     std::string id;
     std::vector< std::string > classes;
     std::set< std::string > states;
+    std::map< std::string, std::string > attributes;
     const StyleNode* parent = nullptr;
 
     bool hasClass( std::string_view name ) const;
     bool hasState( std::string_view name ) const;
+    bool hasAttribute( std::string_view name ) const;
 
     // A node matching :root. Add the "dark" class for the dark variant.
     static StyleNode root( bool dark = false );

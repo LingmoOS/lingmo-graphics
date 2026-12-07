@@ -3,6 +3,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -85,19 +86,53 @@ TEST( StyleSheetTest, ParsesRulesCommentsAndDeclarations )
 TEST( StyleSheetTest, ReportsErrorsAndKeepsGoodRules )
 {
     const render::ParseResult parsed = render::StyleSheet::parse( "Button { color: }\n"
-                                                                  "@media screen { Button { color: #fff; } }\n"
+                                                                  "@supports (display: flex) { Button { color: #fff; } }\n"
                                                                   "Label { color: #123456; }\n" );
     EXPECT_FALSE( parsed.ok() );
     ASSERT_EQ( 1u, parsed.sheet.rules().size() );
     EXPECT_EQ( "Label", parsed.sheet.rules()[ 0 ].selectors[ 0 ].type() );
 }
 
-TEST( StyleSheetTest, RejectsCombinatorsAndAttributeSelectors )
+TEST( StyleSheetTest, AcceptsCombinatorsAndAttributeSelectors )
 {
     const render::ParseResult parsed = render::StyleSheet::parse( "Button Label { color: #fff; }\n"
                                                                   "Button[disabled] { color: #fff; }\n" );
-    EXPECT_FALSE( parsed.ok() );
-    EXPECT_TRUE( parsed.sheet.empty() );
+    ASSERT_TRUE( parsed.ok() ) << parsed.errors.front().message;
+    EXPECT_EQ( 2u, parsed.sheet.rules().size() );
+    ASSERT_EQ( 2u, parsed.sheet.rules()[ 0 ].selectors[ 0 ].parts().size() );
+}
+
+TEST( SelectorTest, MatchesDescendantAndChild )
+{
+    const auto descendant = render::Selector::parse( "Panel Button" );
+    ASSERT_TRUE( descendant );
+
+    render::StyleNode panel;
+    panel.type = "Panel";
+    render::StyleNode group;
+    group.type = "Group";
+    group.parent = &panel;
+    render::StyleNode button;
+    button.type = "Button";
+    button.parent = &group;
+
+    EXPECT_TRUE( descendant->matches( button ) );
+    EXPECT_FALSE( descendant->matches( panel ) );
+    EXPECT_EQ( 2, descendant->specificity() );
+
+    const auto child = render::Selector::parse( "Panel > Button" );
+    ASSERT_TRUE( child );
+    EXPECT_FALSE( child->matches( button ) );
+
+    render::StyleNode direct;
+    direct.type = "Button";
+    direct.parent = &panel;
+    EXPECT_TRUE( child->matches( direct ) );
+
+    const auto childOfGroup = render::Selector::parse( "Group > Button" );
+    ASSERT_TRUE( childOfGroup );
+    EXPECT_TRUE( childOfGroup->matches( button ) );
+    EXPECT_FALSE( childOfGroup->matches( direct ) );
 }
 
 TEST( SelectorTest, SpecificityAndStates )
@@ -115,6 +150,143 @@ TEST( SelectorTest, SpecificityAndStates )
 
     node.states.clear();
     EXPECT_FALSE( selector->matches( node ) );
+}
+
+TEST( SelectorTest, MatchesIsWhereAndNot )
+{
+    const auto selector = render::Selector::parse( "Button:is(.primary, .secondary):not(.flat)" );
+    ASSERT_TRUE( selector );
+
+    render::StyleNode node;
+    node.type = "Button";
+    node.classes = { "secondary" };
+    EXPECT_TRUE( selector->matches( node ) );
+
+    node.classes = { "primary", "flat" };
+    EXPECT_FALSE( selector->matches( node ) );
+
+    node.classes = { "ghost" };
+    EXPECT_FALSE( selector->matches( node ) );
+
+    // type + the most specific :is() + the most specific :not()
+    EXPECT_EQ( 21, selector->specificity() );
+
+    const auto where = render::Selector::parse( "Button:where(.primary)" );
+    ASSERT_TRUE( where );
+    EXPECT_EQ( 1, where->specificity() );
+}
+
+TEST( SelectorTest, MatchesAttributes )
+{
+    render::StyleNode node;
+    node.type = "Button";
+
+    const auto exists = render::Selector::parse( "Button[disabled]" );
+    ASSERT_TRUE( exists );
+    EXPECT_FALSE( exists->matches( node ) );
+    node.attributes[ "disabled" ] = std::string();
+    EXPECT_TRUE( exists->matches( node ) );
+    EXPECT_EQ( 11, exists->specificity() );
+
+    const auto equals = render::Selector::parse( "Field[type=\"checkbox\"]" );
+    ASSERT_TRUE( equals );
+    render::StyleNode field;
+    field.type = "Field";
+    field.attributes[ "type" ] = "checkbox";
+    EXPECT_TRUE( equals->matches( field ) );
+    field.attributes[ "type" ] = "radio";
+    EXPECT_FALSE( equals->matches( field ) );
+
+    const auto includes = render::Selector::parse( "Label[data-role~=chip]" );
+    ASSERT_TRUE( includes );
+    render::StyleNode label;
+    label.type = "Label";
+    label.attributes[ "data-role" ] = "tag chip";
+    EXPECT_TRUE( includes->matches( label ) );
+}
+
+TEST( StyleSheetTest, ResolvesAttributeSelectors )
+{
+    const auto parsed = render::StyleSheet::parse( "Button { color: #000000; }\n"
+                                                   "Button[disabled] { color: #ff0000; }\n" );
+    ASSERT_TRUE( parsed.ok() ) << parsed.errors.front().message;
+
+    render::StyleResolver resolver( parsed.sheet, render::StyleNode::root() );
+    render::StyleNode button;
+    button.type = "Button";
+    EXPECT_EQ( render::Color::parse( "#000000" )->argb(), resolver.compute( button ).color->argb() );
+
+    button.attributes[ "disabled" ] = std::string();
+    EXPECT_EQ( render::Color::parse( "#ff0000" )->argb(), resolver.compute( button ).color->argb() );
+}
+
+TEST( StyleSheetTest, AcceptsSelectorFunctions )
+{
+    const auto parsed = render::StyleSheet::parse( "Button:is(.primary, .secondary) { color: #ffffff; }\n"
+                                                   "Label:not(.muted) { color: #000000; }\n" );
+    ASSERT_TRUE( parsed.ok() ) << parsed.errors.front().message;
+    ASSERT_EQ( 2u, parsed.sheet.rules().size() );
+
+    render::StyleResolver resolver( parsed.sheet, render::StyleNode::root() );
+    render::StyleNode button;
+    button.type = "Button";
+    button.classes = { "secondary" };
+    ASSERT_TRUE( resolver.compute( button ).color );
+    EXPECT_EQ( render::Color::parse( "#ffffff" )->argb(), resolver.compute( button ).color->argb() );
+
+    render::StyleNode label;
+    label.type = "Label";
+    label.classes = { "muted" };
+    EXPECT_FALSE( resolver.compute( label ).color.has_value() );
+}
+
+TEST( StyleSheetTest, AppliesMediaPreferences )
+{
+    const auto parsed = render::StyleSheet::parse( ":root { --ink: #000000; }\n"
+                                                   "@media (prefers-color-scheme: dark) { Button { color: #ffffff; } }\n"
+                                                   "@media (prefers-reduced-motion: reduce) { Button { opacity: 0.5; } }\n"
+                                                   "@media print { Button { color: #00ff00; } }\n" );
+    ASSERT_TRUE( parsed.ok() ) << parsed.errors.front().message;
+    EXPECT_EQ( 4u, parsed.sheet.rules().size() );
+
+    render::StyleNode button;
+    button.type = "Button";
+
+    const render::StyleResolver light( parsed.sheet, render::StyleNode::root( false ), false );
+    EXPECT_FALSE( light.compute( button ).color.has_value() );
+    EXPECT_FALSE( light.compute( button ).opacity.has_value() );
+
+    const render::StyleResolver dark( parsed.sheet, render::StyleNode::root( true ), false );
+    ASSERT_TRUE( dark.compute( button ).color );
+    EXPECT_EQ( render::Color::parse( "#ffffff" )->argb(), dark.compute( button ).color->argb() );
+
+    const render::StyleResolver reduced( parsed.sheet, render::StyleNode::root( false ), true );
+    ASSERT_TRUE( reduced.compute( button ).opacity );
+    EXPECT_DOUBLE_EQ( 0.5, *reduced.compute( button ).opacity );
+}
+
+TEST( ResolverTest, ResolvesCombinatorSelectors )
+{
+    const auto parsed = render::StyleSheet::parse( "Panel Button { color: #111111; }\n"
+                                                   "Panel > Button { color: #222222; }\n"
+                                                   "Button { color: #333333; }\n" );
+    ASSERT_TRUE( parsed.ok() ) << parsed.errors.front().message;
+    const render::StyleResolver resolver( parsed.sheet, render::StyleNode::root() );
+
+    render::StyleNode panel;
+    panel.type = "Panel";
+    render::StyleNode group;
+    group.type = "Group";
+    group.parent = &panel;
+    render::StyleNode deep;
+    deep.type = "Button";
+    deep.parent = &group;
+    EXPECT_EQ( render::Color::parse( "#111111" )->argb(), resolver.compute( deep ).color->argb() );
+
+    render::StyleNode direct;
+    direct.type = "Button";
+    direct.parent = &panel;
+    EXPECT_EQ( render::Color::parse( "#222222" )->argb(), resolver.compute( direct ).color->argb() );
 }
 
 TEST( ResolverTest, CascadesBySpecificityAndSourceOrder )
@@ -210,11 +382,11 @@ TEST( StyleSheetTest, EnforcesInputLimits )
 
 TEST( StyleSheetTest, ReportsMachineReadableErrorCodes )
 {
-    auto parsed = render::StyleSheet::parse( "@media screen { A { color: #fff; } }\n" );
+    auto parsed = render::StyleSheet::parse( "@supports (display: flex) { A { color: #fff; } }\n" );
     ASSERT_FALSE( parsed.ok() );
     EXPECT_EQ( render::ParseErrorCode::UnsupportedAtRule, parsed.errors.front().code );
 
-    parsed = render::StyleSheet::parse( "Button Label { color: #fff; }\n" );
+    parsed = render::StyleSheet::parse( "Button + Label { color: #fff; }\n" );
     ASSERT_FALSE( parsed.ok() );
     EXPECT_EQ( render::ParseErrorCode::UnsupportedSelector, parsed.errors.front().code );
 }
@@ -259,6 +431,29 @@ TEST( ValueTest, ParsesColoursAndLengths )
     EXPECT_DOUBLE_EQ( 12, render::Length::parse( "12px" )->value );
     EXPECT_EQ( render::Length::Unit::Percent, render::Length::parse( "50%" )->unit );
     EXPECT_FALSE( render::Length::parse( "12pt" ) );
+
+    const auto rem = render::Length::parse( "1.5rem" );
+    ASSERT_TRUE( rem );
+    EXPECT_EQ( render::Length::Unit::Rem, rem->unit );
+    EXPECT_DOUBLE_EQ( 21, rem->resolve( 0, 14 ) );
+
+    const auto calc = render::Length::parse( "calc(10px + 2 * 3px)" );
+    ASSERT_TRUE( calc );
+    EXPECT_EQ( render::Length::Unit::Pixels, calc->unit );
+    EXPECT_DOUBLE_EQ( 16, calc->value );
+
+    const auto percent = render::Length::parse( "calc((100% - 50%) / 2)" );
+    ASSERT_TRUE( percent );
+    EXPECT_EQ( render::Length::Unit::Percent, percent->unit );
+    EXPECT_DOUBLE_EQ( 25, percent->value );
+
+    const auto em = render::Length::parse( "calc(1em + 0.5em)" );
+    ASSERT_TRUE( em );
+    EXPECT_EQ( render::Length::Unit::Em, em->unit );
+    EXPECT_DOUBLE_EQ( 1.5, em->value );
+
+    EXPECT_FALSE( render::Length::parse( "calc(50% + 2px)" ) );
+    EXPECT_FALSE( render::Length::parse( "calc(10px / 0)" ) );
 }
 
 TEST( StyleSheetTest, IgnoresCommentsBetweenDeclarations )
@@ -321,3 +516,163 @@ TEST( FluentThemeTest, MapsTokensToReferenceWidgets )
     EXPECT_EQ( render::Color::parse( "#ffffff" )->argb(), lightTheme.color( "--background" )->argb() );
     EXPECT_EQ( render::Color::parse( "#292929" )->argb(), darkTheme.color( "--background" )->argb() );
 }
+
+TEST( MaterialYouThemeTest, MapsBeerCssTokensToReferenceWidgets )
+{
+    std::ifstream file( std::string( LINGMO_GRAPHICS_THEME_DIR ) + "/material-you.css" );
+    ASSERT_TRUE( file ) << "Cannot open the Material You theme";
+    std::ostringstream buffer;
+    buffer << file.rdbuf();
+
+    const auto parsed = render::StyleSheet::parse( buffer.str() );
+    ASSERT_TRUE( parsed.ok() ) << parsed.errors.front().message;
+
+    const render::StyleResolver light( parsed.sheet, render::StyleNode::root( false ) );
+    render::StyleNode primary;
+    primary.type = "Button";
+    primary.classes = { "primary" };
+    const auto primaryStyle = light.compute( primary );
+    ASSERT_TRUE( primaryStyle.background_color );
+    EXPECT_EQ( render::Color::parse( "#6750a4" )->argb(), primaryStyle.background_color->argb() );
+    ASSERT_TRUE( primaryStyle.border_radius );
+    EXPECT_DOUBLE_EQ( 20, primaryStyle.border_radius->value );
+    ASSERT_TRUE( primaryStyle.color );
+    EXPECT_EQ( render::Color::parse( "#ffffff" )->argb(), primaryStyle.color->argb() );
+
+    const render::StyleResolver dark( parsed.sheet, render::StyleNode::root( true ) );
+    EXPECT_EQ( render::Color::parse( "#cfbcff" )->argb(), dark.compute( primary ).background_color->argb() );
+
+    render::StyleNode field;
+    field.type = "TextField";
+    field.states = { "focus" };
+    const auto fieldStyle = light.compute( field );
+    ASSERT_TRUE( fieldStyle.border_width );
+    ASSERT_TRUE( fieldStyle.border_color );
+    EXPECT_DOUBLE_EQ( 2, *fieldStyle.border_width );
+    EXPECT_EQ( render::Color::parse( "#6750a4" )->argb(), fieldStyle.border_color->argb() );
+
+    const render::Theme lightTheme = render::Theme::fromStyleSheet( parsed.sheet, false );
+    EXPECT_EQ( render::Color::parse( "#fffbff" )->argb(), lightTheme.color( "--background" )->argb() );
+    EXPECT_EQ( render::Color::parse( "#6750a4" )->argb(), lightTheme.color( "--highlight" )->argb() );
+    EXPECT_TRUE( lightTheme.color( "--switch-handle-on" ).has_value() );
+
+    // The theme drives the state transitions the reference controls animate.
+    ASSERT_FALSE( primaryStyle.transitions.empty() );
+    EXPECT_DOUBLE_EQ( 0.2, primaryStyle.transitions.front().duration );
+}
+
+TEST( StyleSheetTest, ParsesKeyframesAndAnimation )
+{
+    const auto parsed = render::StyleSheet::parse( "@keyframes fade { from { opacity: 0; } 50% { opacity: 0.5; } "
+                                                   "to { opacity: 1; } }\n"
+                                                   "Button { animation: fade 200ms ease 100ms infinite alternate; }\n" );
+    ASSERT_TRUE( parsed.ok() ) << parsed.errors.front().message;
+
+    ASSERT_EQ( 1u, parsed.sheet.keyframes().size() );
+    const render::Keyframes* frames = parsed.sheet.keyframes( "fade" );
+    ASSERT_NE( nullptr, frames );
+    ASSERT_EQ( 3u, frames->steps.size() );
+    EXPECT_DOUBLE_EQ( 0.0, frames->steps[ 0 ].offset );
+    EXPECT_DOUBLE_EQ( 0.5, frames->steps[ 1 ].offset );
+    EXPECT_DOUBLE_EQ( 1.0, frames->steps[ 2 ].offset );
+
+    render::StyleResolver resolver( parsed.sheet, render::StyleNode::root() );
+    render::StyleNode button;
+    button.type = "Button";
+    const render::ComputedStyle style = resolver.compute( button );
+    ASSERT_EQ( 1u, style.animations.size() );
+    EXPECT_EQ( "fade", style.animations[ 0 ].name );
+    EXPECT_DOUBLE_EQ( 0.2, style.animations[ 0 ].duration );
+    EXPECT_DOUBLE_EQ( 0.1, style.animations[ 0 ].delay );
+    EXPECT_TRUE( std::isinf( style.animations[ 0 ].iterations ) );
+    EXPECT_TRUE( style.animations[ 0 ].alternate );
+
+    const auto steps = resolver.resolveKeyframes( "fade", style.custom_properties );
+    ASSERT_EQ( 3u, steps.size() );
+    ASSERT_TRUE( steps[ 0 ].style.opacity );
+    EXPECT_DOUBLE_EQ( 0.0, *steps[ 0 ].style.opacity );
+    ASSERT_TRUE( steps[ 1 ].style.opacity );
+    EXPECT_DOUBLE_EQ( 0.5, *steps[ 1 ].style.opacity );
+}
+
+TEST( StyleSheetTest, ReportsInvalidKeyframes )
+{
+    const auto parsed = render::StyleSheet::parse( "@keyframes fade { middle { opacity: 1; } }\n" );
+    EXPECT_FALSE( parsed.ok() );
+    EXPECT_EQ( render::ParseErrorCode::InvalidKeyframes, parsed.errors.front().code );
+}
+
+TEST( ResolverTest, ParsesTransitionShorthand )
+{
+    const auto parsed = render::StyleSheet::parse( "Button { background-color: #000000; transition: background-color 100ms "
+                                                   "linear 50ms, color 0.2s ease; }\n" );
+    ASSERT_TRUE( parsed.ok() ) << parsed.errors.front().message;
+
+    render::StyleResolver resolver( parsed.sheet, render::StyleNode::root() );
+    render::StyleNode button;
+    button.type = "Button";
+    const render::ComputedStyle style = resolver.compute( button );
+
+    ASSERT_EQ( 2u, style.transitions.size() );
+    EXPECT_EQ( "background-color", style.transitions[ 0 ].property );
+    EXPECT_DOUBLE_EQ( 0.1, style.transitions[ 0 ].duration );
+    EXPECT_DOUBLE_EQ( 0.05, style.transitions[ 0 ].delay );
+    EXPECT_DOUBLE_EQ( 0.0, style.transitions[ 0 ].timing[ 0 ] );
+    EXPECT_DOUBLE_EQ( 0.0, style.transitions[ 0 ].timing[ 1 ] );
+    EXPECT_DOUBLE_EQ( 1.0, style.transitions[ 0 ].timing[ 2 ] );
+    EXPECT_DOUBLE_EQ( 1.0, style.transitions[ 0 ].timing[ 3 ] );
+
+    EXPECT_EQ( "color", style.transitions[ 1 ].property );
+    EXPECT_DOUBLE_EQ( 0.2, style.transitions[ 1 ].duration );
+    EXPECT_DOUBLE_EQ( 0.25, style.transitions[ 1 ].timing[ 0 ] );
+}
+
+TEST( ResolverTest, ParsesStepsTiming )
+{
+    const auto parsed = render::StyleSheet::parse(
+        "Button { opacity: 1; transition: opacity 100ms steps(4, start); }\n"
+        "Label { opacity: 1; transition: opacity 100ms step-end; }\n" );
+    ASSERT_TRUE( parsed.ok() ) << parsed.errors.front().message;
+
+    render::StyleResolver resolver( parsed.sheet, render::StyleNode::root() );
+    render::StyleNode button;
+    button.type = "Button";
+    const auto buttonStyle = resolver.compute( button );
+    ASSERT_EQ( 1u, buttonStyle.transitions.size() );
+    EXPECT_EQ( 4, buttonStyle.transitions[ 0 ].timing_steps );
+    EXPECT_TRUE( buttonStyle.transitions[ 0 ].timing_step_start );
+
+    render::StyleNode label;
+    label.type = "Label";
+    const auto labelStyle = resolver.compute( label );
+    ASSERT_EQ( 1u, labelStyle.transitions.size() );
+    EXPECT_EQ( 1, labelStyle.transitions[ 0 ].timing_steps );
+    EXPECT_FALSE( labelStyle.transitions[ 0 ].timing_step_start );
+}
+
+TEST( ResolverTest, ParsesTransitionLonghandsAndVariableTime )
+{
+    const auto parsed = render::StyleSheet::parse( ":root { --time: 250ms; }\n"
+                                                   "Button { color: #000000; background-color: #111111;\n"
+                                                   "  transition-property: color, background-color;\n"
+                                                   "  transition-duration: var(--time);\n"
+                                                   "  transition-delay: 10ms;\n"
+                                                   "  transition-timing-function: ease-in-out; }\n" );
+    ASSERT_TRUE( parsed.ok() ) << parsed.errors.front().message;
+
+    render::StyleResolver resolver( parsed.sheet, render::StyleNode::root() );
+    render::StyleNode button;
+    button.type = "Button";
+    const render::ComputedStyle style = resolver.compute( button );
+
+    ASSERT_EQ( 2u, style.transitions.size() );
+    for ( const render::TransitionSpec& transition : style.transitions )
+    {
+        EXPECT_DOUBLE_EQ( 0.25, transition.duration );
+        EXPECT_DOUBLE_EQ( 0.01, transition.delay );
+    }
+    EXPECT_EQ( "color", style.transitions[ 0 ].property );
+    EXPECT_EQ( "background-color", style.transitions[ 1 ].property );
+}
+
+

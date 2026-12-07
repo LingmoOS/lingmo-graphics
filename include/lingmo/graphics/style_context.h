@@ -28,6 +28,10 @@ public:
     // to this context pick up the new styles on their next paint.
     void setSheet( const StyleSheet& sheet, bool dark = false );
 
+    // Evaluated by @media (prefers-reduced-motion: ...).
+    void setReducedMotion( bool reduced );
+    bool reducedMotion() const { return m_reduced_motion; }
+
     // Changes when the theme is rebuilt; widgets key their style cache on it.
     std::uint64_t generation() const { return m_generation; }
 
@@ -35,6 +39,8 @@ private:
     StyleSheet m_sheet;
     Theme m_theme;
     std::unique_ptr< StyleResolver > m_resolver;
+    bool m_dark = false;
+    bool m_reduced_motion = false;
     std::uint64_t m_generation = 0;
 };
 

@@ -172,3 +172,118 @@ TEST( ReferenceWidgetTest, TextIsMeasuredWithTheRequestedSize )
     const double large = canvas.measureText( "lingmo-graphics", 24 );
     EXPECT_GT( large, small );
 }
+
+TEST( ReferenceWidgetTest, CanvasRendersAtDeviceScale )
+{
+    render::Canvas canvas( 10, 10, 2, 2.0 );
+    const render::Color red = *render::Color::parse( "#ff0000" );
+    canvas.fillRect( { 0, 0, 10, 10 }, red );
+
+    const render::Image image = canvas.image();
+    ASSERT_EQ( 20, image.width() );
+    ASSERT_EQ( 20, image.height() );
+    EXPECT_EQ( red.argb(), image.pixel( 0, 0 ) );
+    EXPECT_EQ( red.argb(), image.pixel( 19, 19 ) );
+}
+
+TEST( ReferenceWidgetTest, AnimatesTransitionBetweenStates )
+{
+    const auto parsed = render::StyleSheet::parse( "Button { background-color: #000000; transition: background-color "
+                                                   "100ms linear; }\n"
+                                                   "Button:hover { background-color: #ffffff; }\n" );
+    ASSERT_TRUE( parsed.ok() ) << parsed.errors.front().message;
+
+    render::StyleContext context( parsed.sheet );
+    render::Button button;
+    button.setBounds( { 0, 0, 100, 40 } );
+    button.setContext( &context );
+
+    ASSERT_TRUE( button.style().background_color );
+    EXPECT_EQ( 0xFF000000u, button.style().background_color->argb() );
+    EXPECT_FALSE( button.isAnimating() );
+
+    button.setState( "hover", true );
+    EXPECT_TRUE( button.isAnimating() );
+    // The first read after the change is still the start of the transition.
+    EXPECT_EQ( 0xFF000000u, button.style().background_color->argb() );
+
+    button.advance( 0.05 );
+    const std::uint32_t middle = button.style().background_color->argb();
+    EXPECT_GT( middle, 0xFF000000u );
+    EXPECT_LT( middle, 0xFFFFFFFFu );
+
+    button.advance( 0.06 );
+    EXPECT_EQ( 0xFFFFFFFFu, button.style().background_color->argb() );
+    EXPECT_FALSE( button.isAnimating() );
+}
+
+TEST( ReferenceWidgetTest, ReflectsDisabledAsAttribute )
+{
+    const auto parsed = render::StyleSheet::parse( "Button { color: #000000; }\n"
+                                                   "Button[disabled] { color: #ff0000; }\n" );
+    ASSERT_TRUE( parsed.ok() ) << parsed.errors.front().message;
+
+    render::StyleContext context( parsed.sheet );
+    render::Button button;
+    button.setBounds( { 0, 0, 100, 40 } );
+    button.setContext( &context );
+    ASSERT_TRUE( button.style().color );
+    EXPECT_EQ( render::Color::parse( "#000000" )->argb(), button.style().color->argb() );
+
+    button.setState( "disabled", true );
+    EXPECT_TRUE( button.hasAttribute( "disabled" ) );
+    ASSERT_TRUE( button.style().color );
+    EXPECT_EQ( render::Color::parse( "#ff0000" )->argb(), button.style().color->argb() );
+
+    button.setState( "disabled", false );
+    EXPECT_FALSE( button.hasAttribute( "disabled" ) );
+    EXPECT_EQ( render::Color::parse( "#000000" )->argb(), button.style().color->argb() );
+}
+
+TEST( ReferenceWidgetTest, RunsKeyframeAnimations )
+{
+    const auto parsed = render::StyleSheet::parse( "@keyframes fade { from { opacity: 0; } to { opacity: 1; } }\n"
+                                                   "Button { background-color: #000000; animation: fade 100ms linear; }\n" );
+    ASSERT_TRUE( parsed.ok() ) << parsed.errors.front().message;
+
+    render::StyleContext context( parsed.sheet );
+    render::Button button;
+    button.setBounds( { 0, 0, 100, 40 } );
+    button.setContext( &context );
+
+    ASSERT_TRUE( button.style().opacity );
+    EXPECT_DOUBLE_EQ( 0.0, *button.style().opacity );
+    EXPECT_TRUE( button.isAnimating() );
+
+    button.advance( 0.05 );
+    ASSERT_TRUE( button.style().opacity );
+    EXPECT_DOUBLE_EQ( 0.5, *button.style().opacity );
+
+    // With fill-mode none the finished animation reverts to the base style,
+    // which declares no opacity.
+    button.advance( 0.06 );
+    EXPECT_FALSE( button.style().opacity.has_value() );
+    EXPECT_FALSE( button.isAnimating() );
+}
+
+TEST( ReferenceWidgetTest, EasesStateWeightsForControls )
+{
+    const auto parsed = render::StyleSheet::parse( "Switch { transition: background-color 100ms linear; }\n" );
+    ASSERT_TRUE( parsed.ok() ) << parsed.errors.front().message;
+
+    render::StyleContext context( parsed.sheet );
+    render::Switch toggle;
+    toggle.setBounds( { 0, 0, 52, 32 } );
+    toggle.setContext( &context );
+    EXPECT_DOUBLE_EQ( 0.0, toggle.stateWeight( "checked" ) );
+
+    toggle.setState( "checked", true );
+    EXPECT_DOUBLE_EQ( 0.0, toggle.stateWeight( "checked" ) );
+
+    toggle.advance( 0.05 );
+    EXPECT_DOUBLE_EQ( 0.5, toggle.stateWeight( "checked" ) );
+
+    toggle.advance( 0.06 );
+    EXPECT_DOUBLE_EQ( 1.0, toggle.stateWeight( "checked" ) );
+    EXPECT_FALSE( toggle.isAnimating() );
+}

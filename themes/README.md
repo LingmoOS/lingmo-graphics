@@ -1,5 +1,12 @@
 # Themes
 
+- `fluent.css` derives from the Microsoft Fluent UI v9 design tokens (MIT).
+- `material-you.css` derives from the Material Design 3 baseline palette and
+  the token names used by BeerCSS (MIT).
+
+Both are hand-adapted to the properties supported by the engine and the
+reference widgets; they do not load the original library stylesheets.
+
 ## fluent.css
 
 A native port of the Microsoft Fluent UI v9 web design tokens, mapped onto the

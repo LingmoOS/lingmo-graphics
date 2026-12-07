@@ -37,11 +37,48 @@ Cycles are detected and do not hang.
 - `.primary` — by class
 - `#save` — by id
 - `Button.primary#save:hover` — compound
+- `Panel Button` — descendant; `Panel > Button` — direct child
 - States: `:hover`, `:focus`, `:disabled`, `:checked`, `:active`
+- `:is(.primary, .secondary)` and `:where(...)` — match any argument;
+  `:where()` adds no specificity
+- `:not(.muted)` — exclude nodes matching any argument
+- `[disabled]`, `[type="checkbox"]`, `[role~=chip]`, `[href^="https"]`,
+  `[href$=".css"]`, `[title*="Lingmo"]` — attribute selectors
 
-Not supported: descendant/child/sibling combinators, attribute selectors,
-pseudo-elements and at-rules. A rule that uses them is rejected and reported;
-the rest of the sheet still loads.
+Hosts set attributes through `Widget::setAttribute()`; a widget in the
+`disabled` state reflects that state as a `disabled` attribute automatically,
+so ported themes using `[disabled]` keep working.
+
+Specificity is the sum of the compounds; each id counts 100, each
+class/state/attribute 10 and each type 1.
+
+Not supported: sibling combinators (`+`, `~`) and pseudo-elements. A rule that uses them is rejected and reported; the rest of
+the sheet still loads. At-rules are rejected except `@keyframes`.
+
+## Animations
+
+`@keyframes` holds `from`, `to` and percentage steps. The `animation` shorthand
+takes name, duration, delay, iteration count (`infinite` included), timing
+function, direction (`normal`, `reverse`, `alternate`, `alternate-reverse`) and
+fill mode (`none`, `forwards`, `backwards`, `both`):
+
+```css
+@keyframes pulse {
+    from { opacity: 1; }
+    50%  { opacity: 0.4; }
+    to   { opacity: 1; }
+}
+
+Spinner {
+    animation: pulse 1s ease-in-out infinite alternate;
+}
+```
+
+The separate `animation-name`, `animation-duration`, `animation-delay`,
+`animation-iteration-count`, `animation-timing-function`,
+`animation-direction` and `animation-fill-mode` properties work too. Keyframe
+steps animate the same typed properties as transitions; variables resolve
+inside them.
 
 Specificity follows CSS: id > class/state > type; ties use source order.
 `!important` is stripped but has no extra precedence.
@@ -57,11 +94,88 @@ Specificity follows CSS: id > class/state > type; ties use source order.
 | `font-family` | string |
 | `font-weight` | `normal`, `bold`, `lighter`, `bolder`, 1–1000 |
 | `opacity` | 0–1 |
+| `transition` | property, duration, delay and timing function, comma separated |
+| `transition-property`, `transition-duration`, `transition-delay`, `transition-timing-function` | longhands |
+| `animation` | name, duration, delay, iteration count, timing, direction, fill mode |
+| `animation-*` | the matching longhands |
 
-Lengths accept `px`, `%`, `em` and unitless numbers. Percentages resolve
-against the widget height for radii, `em` against the font size.
+Lengths accept `px`, `%`, `em`, `rem` and unitless numbers. Percentages resolve
+against the widget height for radii; `em` and `rem` against the font size
+(reference widgets approximate the root size with the element size).
 
-Custom properties (`--name`) are allowed on any rule and inherit.
+`calc()` supports `+`, `-`, `*`, `/`, parentheses, numbers and `px`, `%`, `em`
+and `rem` terms:
+
+```css
+:root { --gutter: 8px; }
+
+Panel {
+    border-radius: calc(var(--gutter) * 2);
+    font-size: calc(1em + 2px);
+}
+```
+
+Mixing percentages and absolute units (`calc(50% - 8px)`) cannot be reduced to
+one length and is rejected; multiplication and division require a unitless
+operand.
+
+Custom properties (`--name`) are allowed on any rule and inherit. `var()` is
+substituted inside a value, so `transition: all var(--duration) ease` works.
+
+## Transitions
+
+`transition` animates the properties above when a widget's states change, so a
+hover or focus layer fades instead of switching:
+
+```css
+Button {
+    background-color: var(--primary);
+    transition: background-color 200ms ease, color 200ms ease;
+}
+
+Button:hover {
+    background-color: var(--primary-hover);
+}
+```
+
+Durations are `ms` or `s`; the timing function accepts `linear`, `ease`,
+`ease-in`, `ease-out`, `ease-in-out`, `cubic-bezier(x1, y1, x2, y2)`,
+`steps(count, start|end)`, `step-start` and `step-end`.
+
+## Media queries
+
+`@media` blocks are parsed and evaluated per state:
+
+```css
+@media (prefers-color-scheme: dark) {
+    Button { background-color: #cfbcff; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    Button, CheckBox, Switch { transition: none; }
+}
+```
+
+Supported features are `prefers-color-scheme: light|dark` and
+`prefers-reduced-motion: reduce|no-preference`; `screen`/`all` media types and
+`and` combinations work. Other queries (including `print`) are parsed but never
+match. The dark flag comes from the root node (`:root.dark`); reduced motion is
+set on the context with `StyleContext::setReducedMotion()` or passed to the
+`StyleResolver` constructor. Nested at-rules inside `@media` are rejected. Delays
+and several comma-separated transitions are supported, as are the four longhand
+properties. The shorthand resets the longhands, as in CSS.
+
+Widgets advance their transitions with `Widget::advance(seconds)`; call
+`isAnimating()` to know when to stop requesting frames. The reference demo
+renders one static frame, while a windowed host (such as `lingmo-app-demo`)
+ticks the tree once per rendered frame.
+
+Controls also read `stateWeight("checked")`, an eased 0–1 weight driven by the
+same duration, for movement that is not a CSS property: a switch thumb crossing
+its track and a check mark fading in.
+
+Repeating animations keep requesting frames until the host stops ticking, so
+use `infinite` deliberately.
 
 ## Reference widget variables
 

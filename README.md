@@ -95,13 +95,21 @@ lingmo-graphics-validate /usr/share/lingmo-graphics/theme.css
 ## CSS subset
 
 Supported: comments, rule sets, multiple selectors, compound selectors
-(`Button.primary#save:hover`), states (`:hover`, `:focus`, `:disabled`,
-`:checked`, `:active`), specificity and source order, custom properties with
-inheritance and `var()`, `:root`/`:root.dark`, and typed properties for colours,
-borders, radii, fonts, font weight and opacity.
+(`Button.primary#save:hover`), descendant and child combinators, states
+(`:hover`, `:focus`, `:disabled`, `:checked`, `:active`), specificity and
+source order, custom properties with
+inheritance and `var()`, `:root`/`:root.dark`, selector functions
+(`:is()`, `:where()`, `:not()`), attribute selectors, typed properties for colours,
+borders, radii, fonts, font weight and opacity, `transition` with durations,
+delays and CSS timing functions (including `steps()`), and `@keyframes` with
+the `animation` shorthand and longhands. Widgets interpolate those properties when their
+states change; `Widget::advance()` drives the frames.
 
-Not supported: combinators, attribute selectors, pseudo-elements, at-rules,
-CSS layout. See [Writing a theme](docs/theme-authoring.md) and
+`@media` blocks are evaluated for `prefers-color-scheme` (light/dark) and
+`prefers-reduced-motion` (reduce/no-preference); other queries never match.
+Not supported: sibling combinators, pseudo-elements, `@supports`, `@import`
+and CSS layout. See
+[Writing a theme](docs/theme-authoring.md) and
 [Architecture](docs/architecture.md).
 
 ### Limits
@@ -111,7 +119,7 @@ and 65,536 declarations, and reports `InputTooLarge`, `TooManyRules` or
 `TooManyDeclarations` instead of exhausting memory. Errors are recoverable:
 valid rules still load.
 
-## Fluent design theme
+## Fluent and Material You themes
 
 [themes/fluent.css](themes/fluent.css) ports the Microsoft Fluent UI v9 web
 design tokens (MIT) onto this engine: camel-cased token names, light and dark
@@ -120,11 +128,18 @@ reference widgets as Fluent Button (default, primary, secondary, outline,
 subtle, hover, pressed, disabled), CheckBox, Switch and TextField, including a
 two-colour focus ring.
 
+[themes/material-you.css](themes/material-you.css) ports the Material Design 3
+(Material You) baseline palette and shape system, following the token names
+used by BeerCSS (MIT). It produces filled primary and outlined buttons, pill
+radii, filled text fields, 18 px check boxes and the 52×32 Material switch,
+with Material state-layer colours for hover, pressed and disabled.
+
 ```sh
 ./build/examples/demo/lingmo-graphics-demo themes/fluent.css /tmp/fluent-demo
+./build/examples/demo/lingmo-graphics-demo themes/material-you.css /tmp/m3-demo
 ```
 
-The Fluent token extraction notes are in [themes/README.md](themes/README.md).
+The token extraction notes are in [themes/README.md](themes/README.md).
 
 ## Reference widgets
 

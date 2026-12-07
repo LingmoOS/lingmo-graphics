@@ -48,9 +48,16 @@ segmentDistance( double px, double py, double x1, double y1, double x2, double y
 }  // namespace
 
 Canvas::Canvas( int width, int height, int supersample )
+    : Canvas( width, height, supersample, 1.0 )
+{
+}
+
+Canvas::Canvas( int width, int height, int supersample, double renderScale )
     : m_width( std::max( 0, width ) )
     , m_height( std::max( 0, height ) )
-    , m_scale( std::clamp( supersample, 1, 8 ) )
+    , m_supersample( std::clamp( supersample, 1, 8 ) )
+    , m_renderScale( std::clamp( int( std::ceil( renderScale ) ), 1, 4 ) )
+    , m_scale( m_supersample * m_renderScale )
 {
     m_pixels.assign( std::size_t( m_width ) * std::size_t( m_height ) * std::size_t( m_scale ) * std::size_t( m_scale ),
                      0 );
@@ -257,12 +264,13 @@ Canvas::descent( double pixelSize, int weight ) const
 Image
 Canvas::image() const
 {
-    Image result( m_width, m_height );
-    const int scale = m_scale;
-    const int stride = m_width * scale;
-    for ( int y = 0; y < m_height; ++y )
+    Image result( m_width * m_renderScale, m_height * m_renderScale );
+    const int scale = m_supersample;
+    const int stride = m_width * m_scale;
+    const int outputWidth = m_width * m_renderScale;
+    for ( int y = 0; y < result.height(); ++y )
     {
-        for ( int x = 0; x < m_width; ++x )
+        for ( int x = 0; x < outputWidth; ++x )
         {
             std::uint64_t red = 0;
             std::uint64_t green = 0;
@@ -281,7 +289,7 @@ Canvas::image() const
                 }
             }
             const std::uint64_t samples = std::uint64_t( scale ) * std::uint64_t( scale );
-            result.m_pixels[ std::size_t( y ) * std::size_t( m_width ) + std::size_t( x ) ]
+            result.m_pixels[ std::size_t( y ) * std::size_t( outputWidth ) + std::size_t( x ) ]
                 = ( std::uint32_t( alpha / samples ) << 24 ) | ( std::uint32_t( red / samples ) << 16 )
                 | ( std::uint32_t( green / samples ) << 8 ) | std::uint32_t( blue / samples );
         }

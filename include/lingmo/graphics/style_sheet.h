@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -20,11 +21,51 @@ struct Declaration
     std::string value;
 };
 
+// The media features the engine evaluates. Unsupported queries set `never`, so
+// their rules are parsed but never match.
+struct MediaCondition
+{
+    bool never = false;
+    std::optional< bool > dark;
+    std::optional< bool > reduced_motion;
+
+    bool matches( bool is_dark, bool is_reduced_motion ) const
+    {
+        if ( never )
+        {
+            return false;
+        }
+        if ( dark && *dark != is_dark )
+        {
+            return false;
+        }
+        if ( reduced_motion && *reduced_motion != is_reduced_motion )
+        {
+            return false;
+        }
+        return true;
+    }
+};
+
 struct Rule
 {
     std::vector< Selector > selectors;
     std::vector< Declaration > declarations;
+    MediaCondition media;
     std::size_t order = 0;
+};
+
+// One offset of an @keyframes rule: `from`, `to` or a percentage.
+struct KeyframeStep
+{
+    double offset = 0;
+    std::vector< Declaration > declarations;
+};
+
+struct Keyframes
+{
+    std::string name;
+    std::vector< KeyframeStep > steps;
 };
 
 struct ParseErrorCode
@@ -45,6 +86,7 @@ struct ParseErrorCode
         InvalidDeclaration,
         InvalidProperty,
         EmptyValue,
+        InvalidKeyframes,
     };
 };
 
@@ -76,15 +118,20 @@ public:
     static ParseResult parse( std::string_view text, const ParseOptions& options = { } );
 
     const std::vector< Rule >& rules() const { return m_rules; }
+    const std::vector< Keyframes >& keyframes() const { return m_keyframes; }
+    // The last @keyframes rule with this name, as in CSS.
+    const Keyframes* keyframes( std::string_view name ) const;
     bool empty() const { return m_rules.empty(); }
 
 private:
-    explicit StyleSheet( std::vector< Rule > rules )
+    explicit StyleSheet( std::vector< Rule > rules, std::vector< Keyframes > keyframes = { } )
         : m_rules( std::move( rules ) )
+        , m_keyframes( std::move( keyframes ) )
     {
     }
 
     std::vector< Rule > m_rules;
+    std::vector< Keyframes > m_keyframes;
 
     friend ParseResult parseStyleSheet( std::string_view text, const ParseOptions& options );
 };

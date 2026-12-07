@@ -23,6 +23,7 @@ class Canvas
 {
 public:
     explicit Canvas( int width, int height, int supersample = 3 );
+    Canvas( int width, int height, int supersample, double renderScale );
     ~Canvas();
 
     Canvas( const Canvas& ) = delete;
@@ -30,7 +31,8 @@ public:
 
     int width() const { return m_width; }
     int height() const { return m_height; }
-    int supersample() const { return m_scale; }
+    int supersample() const { return m_supersample; }
+    int renderScale() const { return m_renderScale; }
 
     void clear( Color color );
     void fillRect( const Rect& rect, Color color );
@@ -49,6 +51,8 @@ private:
     void blend( int x, int y, Color color );
     int m_width = 0;
     int m_height = 0;
+    int m_supersample = 1;
+    int m_renderScale = 1;
     int m_scale = 1;
     std::vector< std::uint32_t > m_pixels;
     std::unique_ptr< TextEngine > m_text;

@@ -24,6 +24,17 @@ withOpacity( Color color, double opacity )
     return color;
 }
 
+Color
+mix( Color from, Color to, double t )
+{
+    const auto channel = [ t ]( std::uint8_t a, std::uint8_t b )
+    { return std::uint8_t( std::lround( double( a ) + ( double( b ) - double( a ) ) * t ) ); };
+    return { channel( from.red, to.red ),
+             channel( from.green, to.green ),
+             channel( from.blue, to.blue ),
+             channel( from.alpha, to.alpha ) };
+}
+
 double
 radiusFor( const ComputedStyle& style, double height, double fontSizeValue, double fallback )
 {
@@ -152,31 +163,28 @@ CheckBox::paintSelf( Canvas& canvas ) const
     const ComputedStyle& computed = style();
     const double size = fontSize();
     const int weight = computed.font_weight.value_or( 400 );
-    const bool checked = hasState( "checked" );
+    const double checked = std::clamp( stateWeight( "checked" ), 0.0, 1.0 );
 
     const double boxSize = std::min( { rect.height, rect.width, themeLength( "--checkbox-size", 22.0 ) } );
     const Rect box { rect.x, rect.y + ( rect.height - boxSize ) / 2.0, boxSize, boxSize };
     const double radius = radiusFor( computed, boxSize, size, boxSize * 0.24 );
 
-    Color background = computed.background_color.value_or( themeColor( "--field-background", { 0xFF, 0xFF, 0xFF } ) );
-    if ( checked )
-    {
-        background = themeColor( "--highlight", { 0x3B, 0x82, 0xF6 } );
-    }
-    canvas.fillRoundedRect( box, radius, background );
+    const Color uncheckedBackground
+        = computed.background_color.value_or( themeColor( "--field-background", { 0xFF, 0xFF, 0xFF } ) );
+    const Color checkedBackground = themeColor( "--highlight", { 0x3B, 0x82, 0xF6 } );
+    canvas.fillRoundedRect( box, radius, mix( uncheckedBackground, checkedBackground, checked ) );
 
-    if ( !checked )
+    const double border = computed.border_width.value_or( 1 );
+    if ( border > 0 && checked < 1.0 )
     {
-        const double border = computed.border_width.value_or( 1 );
-        if ( border > 0 )
-        {
-            canvas.strokeRoundedRect(
-                box, radius, border, computed.border_color.value_or( themeColor( "--border", { 0xD7, 0xDB, 0xE0 } ) ) );
-        }
+        const Color borderColor
+            = withOpacity( computed.border_color.value_or( themeColor( "--border", { 0xD7, 0xDB, 0xE0 } ) ), 1.0 - checked );
+        canvas.strokeRoundedRect( box, radius, border, borderColor );
     }
-    else
+
+    if ( checked > 0.0 )
     {
-        const Color ink = themeColor( "--highlighted-text", { 0xFF, 0xFF, 0xFF } );
+        const Color ink = withOpacity( themeColor( "--highlighted-text", { 0xFF, 0xFF, 0xFF } ), checked );
         const double thickness = std::max( 2.0, boxSize * 0.11 );
         canvas.drawLine( box.x + boxSize * 0.22,
                          box.y + boxSize * 0.52,
@@ -215,20 +223,26 @@ void
 Switch::paintSelf( Canvas& canvas ) const
 {
     const Rect rect = bounds();
-    const bool checked = hasState( "checked" );
+    const double checked = std::clamp( stateWeight( "checked" ), 0.0, 1.0 );
     const double trackHeight = std::min( rect.height, themeLength( "--switch-track-height", 24.0 ) );
     const double trackWidth = std::min( rect.width, themeLength( "--switch-track-width", 44.0 ) );
     const Rect track { rect.x, rect.y + ( rect.height - trackHeight ) / 2.0, trackWidth, trackHeight };
 
-    const Color trackColor = checked ? themeColor( "--highlight", { 0x3B, 0x82, 0xF6 } )
-                                     : themeColor( "--switch-track", { 0xC9, 0xCE, 0xD5 } );
+    const Color trackColor = mix( themeColor( "--switch-track", { 0xC9, 0xCE, 0xD5 } ),
+                                  themeColor( "--highlight", { 0x3B, 0x82, 0xF6 } ),
+                                  checked );
     canvas.fillRoundedRect( track, trackHeight / 2.0, trackColor );
 
     const double handleSize = std::min( trackHeight - 4.0, themeLength( "--switch-thumb-size", trackHeight - 4.0 ) );
     const double margin = ( trackHeight - handleSize ) / 2.0;
-    const double handleX = checked ? track.right() - margin - handleSize : track.x + margin;
+    const double travel = trackWidth - handleSize - margin * 2.0;
+    const double handleX = track.x + margin + travel * checked;
     const Rect handle { handleX, track.y + margin, handleSize, handleSize };
-    canvas.fillRoundedRect( handle, handleSize / 2.0, themeColor( "--switch-handle", { 0xFF, 0xFF, 0xFF } ) );
+    const Color handleColor
+        = mix( themeColor( "--switch-handle", { 0xFF, 0xFF, 0xFF } ),
+               themeColor( "--switch-handle-on", themeColor( "--switch-handle", { 0xFF, 0xFF, 0xFF } ) ),
+               checked );
+    canvas.fillRoundedRect( handle, handleSize / 2.0, handleColor );
 
     paintFocusRing( canvas, track, trackHeight / 2.0 );
 }

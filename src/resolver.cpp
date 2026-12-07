@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <limits>
 #include <set>
 #include <utility>
 
@@ -43,11 +45,15 @@ isCustomProperty( std::string_view property )
 }
 
 std::vector< std::pair< int, const Rule* > >
-orderedRules( const StyleSheet& sheet, const StyleNode& node )
+orderedRules( const StyleSheet& sheet, const StyleNode& node, bool dark, bool reduced_motion )
 {
     std::vector< std::pair< int, const Rule* > > matched;
     for ( const Rule& rule : sheet.rules() )
     {
+        if ( !rule.media.matches( dark, reduced_motion ) )
+        {
+            continue;
+        }
         int specificity = -1;
         for ( const Selector& selector : rule.selectors )
         {
@@ -74,6 +80,8 @@ orderedRules( const StyleSheet& sheet, const StyleNode& node )
     return matched;
 }
 
+// Substitutes every var() call in the value, not only a whole-value one, so
+// shorthands such as `transition: all var(--duration) ease` resolve too.
 std::optional< std::string >
 resolveValue( std::string_view value,
               const std::map< std::string, std::string >& variables,
@@ -81,55 +89,655 @@ resolveValue( std::string_view value,
               int depth )
 {
     const std::string_view text = trimmed( value );
-    if ( depth > 16 || text.rfind( "var(", 0 ) != 0 || text.back() != ')' )
+    if ( depth > 16 )
     {
-        return std::string( text );
+        return std::nullopt;
     }
 
-    std::string_view inner = trimmed( text.substr( 4, text.size() - 5 ) );
-
-    int parentheses = 0;
-    std::size_t comma = std::string_view::npos;
-    for ( std::size_t i = 0; i < inner.size(); ++i )
+    std::string result;
+    std::size_t cursor = 0;
+    while ( true )
     {
-        if ( inner[ i ] == '(' )
+        const std::size_t start = text.find( "var(", cursor );
+        if ( start == std::string_view::npos )
+        {
+            result.append( text.substr( cursor ) );
+            return result;
+        }
+        result.append( text.substr( cursor, start - cursor ) );
+
+        int parentheses = 0;
+        std::size_t end = std::string_view::npos;
+        for ( std::size_t i = start + 4; i < text.size(); ++i )
+        {
+            if ( text[ i ] == '(' )
+            {
+                ++parentheses;
+            }
+            else if ( text[ i ] == ')' )
+            {
+                if ( parentheses == 0 )
+                {
+                    end = i;
+                    break;
+                }
+                --parentheses;
+            }
+        }
+        if ( end == std::string_view::npos )
+        {
+            result.append( text.substr( start ) );
+            return result;
+        }
+
+        const std::string_view inner = trimmed( text.substr( start + 4, end - start - 4 ) );
+
+        int innerParentheses = 0;
+        std::size_t comma = std::string_view::npos;
+        for ( std::size_t i = 0; i < inner.size(); ++i )
+        {
+            if ( inner[ i ] == '(' )
+            {
+                ++innerParentheses;
+            }
+            else if ( inner[ i ] == ')' )
+            {
+                --innerParentheses;
+            }
+            else if ( inner[ i ] == ',' && innerParentheses == 0 )
+            {
+                comma = i;
+                break;
+            }
+        }
+
+        const std::string name( trimmed( inner.substr( 0, comma ) ) );
+        const auto found = variables.find( name );
+        std::optional< std::string > replacement;
+        if ( found != variables.end() && !active.contains( name ) )
+        {
+            active.insert( name );
+            replacement = resolveValue( found->second, variables, active, depth + 1 );
+            active.erase( name );
+        }
+        if ( !replacement && comma != std::string_view::npos )
+        {
+            replacement = resolveValue( inner.substr( comma + 1 ), variables, active, depth + 1 );
+        }
+        if ( !replacement )
+        {
+            return std::nullopt;
+        }
+        result.append( *replacement );
+        cursor = end + 1;
+    }
+}
+
+std::vector< std::string_view >
+splitCommas( std::string_view text )
+{
+    std::vector< std::string_view > parts;
+    int parentheses = 0;
+    std::size_t begin = 0;
+    for ( std::size_t i = 0; i < text.size(); ++i )
+    {
+        if ( text[ i ] == '(' )
         {
             ++parentheses;
         }
-        else if ( inner[ i ] == ')' )
+        else if ( text[ i ] == ')' )
         {
             --parentheses;
         }
-        else if ( inner[ i ] == ',' && parentheses == 0 )
+        else if ( text[ i ] == ',' && parentheses <= 0 )
         {
-            comma = i;
-            break;
+            parts.push_back( trimmed( text.substr( begin, i - begin ) ) );
+            begin = i + 1;
         }
     }
+    parts.push_back( trimmed( text.substr( begin ) ) );
+    return parts;
+}
 
-    const std::string name( trimmed( inner.substr( 0, comma ) ) );
-    const auto found = variables.find( name );
-    if ( found != variables.end() && !active.contains( name ) )
+// Splits on whitespace outside parentheses, so cubic-bezier() stays one token.
+std::vector< std::string_view >
+splitWhitespace( std::string_view text )
+{
+    std::vector< std::string_view > tokens;
+    int parentheses = 0;
+    std::size_t begin = 0;
+    for ( std::size_t i = 0; i <= text.size(); ++i )
     {
-        active.insert( name );
-        auto result = resolveValue( found->second, variables, active, depth + 1 );
-        active.erase( name );
-        return result;
+        const char c = i < text.size() ? text[ i ] : ' ';
+        if ( i < text.size() )
+        {
+            if ( c == '(' )
+            {
+                ++parentheses;
+            }
+            else if ( c == ')' )
+            {
+                --parentheses;
+            }
+        }
+        if ( i == text.size() || ( isSpace( c ) && parentheses <= 0 ) )
+        {
+            if ( i > begin )
+            {
+                tokens.push_back( text.substr( begin, i - begin ) );
+            }
+            begin = i + 1;
+        }
     }
-    if ( comma != std::string_view::npos )
+    return tokens;
+}
+
+std::optional< double >
+parseTime( std::string_view text )
+{
+    text = trimmed( text );
+    if ( text.empty() )
     {
-        return resolveValue( inner.substr( comma + 1 ), variables, active, depth + 1 );
+        return std::nullopt;
+    }
+
+    double factor = 1.0;
+    if ( text.ends_with( "ms" ) )
+    {
+        factor = 0.001;
+        text.remove_suffix( 2 );
+    }
+    else if ( text.ends_with( "s" ) )
+    {
+        text.remove_suffix( 1 );
+    }
+
+    const auto number = parseNumber( trimmed( text ) );
+    if ( !number || *number < 0 )
+    {
+        return std::nullopt;
+    }
+    return *number * factor;
+}
+
+struct TimingFunction
+{
+    std::array< double, 4 > bezier { 0.25, 0.1, 0.25, 1.0 };
+    int steps = 0;
+    bool step_start = false;
+};
+
+std::string
+lowered( std::string_view text )
+{
+    std::string result( text );
+    std::transform( result.begin(),
+                    result.end(),
+                    result.begin(),
+                    []( unsigned char c ) { return static_cast< char >( std::tolower( c ) ); } );
+    return result;
+}
+
+std::optional< TimingFunction >
+parseTiming( std::string_view text )
+{
+    text = trimmed( text );
+    if ( text == "linear" )
+    {
+        return TimingFunction { { 0, 0, 1, 1 } };
+    }
+    if ( text == "ease" )
+    {
+        return TimingFunction { { 0.25, 0.1, 0.25, 1.0 } };
+    }
+    if ( text == "ease-in" )
+    {
+        return TimingFunction { { 0.42, 0, 1, 1 } };
+    }
+    if ( text == "ease-out" )
+    {
+        return TimingFunction { { 0, 0, 0.58, 1 } };
+    }
+    if ( text == "ease-in-out" )
+    {
+        return TimingFunction { { 0.42, 0, 0.58, 1 } };
+    }
+    if ( text == "step-start" || text == "step-end" )
+    {
+        TimingFunction timing;
+        timing.steps = 1;
+        timing.step_start = text == "step-start";
+        return timing;
+    }
+    if ( text.rfind( "cubic-bezier(", 0 ) == 0 && text.back() == ')' )
+    {
+        const std::string_view inner = text.substr( 13, text.size() - 14 );
+        const std::vector< std::string_view > parts = splitCommas( inner );
+        if ( parts.size() != 4 )
+        {
+            return std::nullopt;
+        }
+        TimingFunction timing;
+        for ( std::size_t i = 0; i < 4; ++i )
+        {
+            const auto number = parseNumber( trimmed( parts[ i ] ) );
+            if ( !number )
+            {
+                return std::nullopt;
+            }
+            timing.bezier[ i ] = *number;
+        }
+        return timing;
+    }
+    if ( text.rfind( "steps(", 0 ) == 0 && text.back() == ')' )
+    {
+        const std::string_view inner = text.substr( 6, text.size() - 7 );
+        const std::vector< std::string_view > parts = splitCommas( inner );
+        if ( parts.empty() || parts.size() > 2 )
+        {
+            return std::nullopt;
+        }
+        const auto count = parseNumber( trimmed( parts[ 0 ] ) );
+        if ( !count || *count < 1 )
+        {
+            return std::nullopt;
+        }
+        TimingFunction timing;
+        timing.steps = int( std::lround( *count ) );
+        if ( parts.size() == 2 )
+        {
+            const std::string mode = lowered( trimmed( parts[ 1 ] ) );
+            if ( mode == "start" || mode == "jump-start" )
+            {
+                timing.step_start = true;
+            }
+            else if ( mode != "end" && mode != "jump-end" )
+            {
+                return std::nullopt;
+            }
+        }
+        return timing;
     }
     return std::nullopt;
 }
 
+// Collects the transition shorthand and longhands in cascade order. A shorthand
+// rewrites all four lists; a longhand replaces its own list.
+struct TransitionBuilder
+{
+    bool touched = false;
+    std::vector< std::string > properties;
+    std::vector< std::string > durations;
+    std::vector< std::string > delays;
+    std::vector< std::string > timings;
+
+    void setList( std::vector< std::string >& target, std::string_view value )
+    {
+        touched = true;
+        target.clear();
+        for ( const std::string_view part : splitCommas( value ) )
+        {
+            if ( !part.empty() )
+            {
+                target.emplace_back( part );
+            }
+        }
+    }
+
+    void parseShorthand( std::string_view value )
+    {
+        touched = true;
+        properties.clear();
+        durations.clear();
+        delays.clear();
+        timings.clear();
+
+        if ( trimmed( value ) == "none" )
+        {
+            return;
+        }
+
+        for ( const std::string_view part : splitCommas( value ) )
+        {
+            std::string property;
+            std::string duration;
+            std::string delay;
+            std::string timing;
+            for ( const std::string_view token : splitWhitespace( part ) )
+            {
+                if ( parseTime( token ) )
+                {
+                    if ( duration.empty() )
+                    {
+                        duration = std::string( token );
+                    }
+                    else if ( delay.empty() )
+                    {
+                        delay = std::string( token );
+                    }
+                }
+                else if ( parseTiming( token ) )
+                {
+                    timing = std::string( token );
+                }
+                else
+                {
+                    property = std::string( token );
+                }
+            }
+            properties.push_back( property.empty() ? "all" : property );
+            // Keep one slot per part, even when a time or a curve is omitted,
+            // so the lists stay aligned index by index.
+            durations.push_back( std::move( duration ) );
+            delays.push_back( std::move( delay ) );
+            timings.push_back( std::move( timing ) );
+        }
+    }
+
+    std::vector< TransitionSpec > build() const
+    {
+        std::vector< TransitionSpec > specs;
+        if ( !touched )
+        {
+            return specs;
+        }
+
+        const std::size_t count = std::max( { properties.size(), durations.size(), delays.size(), timings.size() } );
+        for ( std::size_t i = 0; i < count; ++i )
+        {
+            TransitionSpec spec;
+            if ( !properties.empty() )
+            {
+                spec.property = properties[ i % properties.size() ];
+            }
+            if ( spec.property == "none" )
+            {
+                continue;
+            }
+            if ( !durations.empty() )
+            {
+                spec.duration = parseTime( durations[ i % durations.size() ] ).value_or( 0 );
+            }
+            if ( !delays.empty() )
+            {
+                spec.delay = parseTime( delays[ i % delays.size() ] ).value_or( 0 );
+            }
+            if ( !timings.empty() )
+            {
+                const auto timing = parseTiming( timings[ i % timings.size() ] );
+                if ( timing )
+                {
+                    spec.timing = timing->bezier;
+                    spec.timing_steps = timing->steps;
+                    spec.timing_step_start = timing->step_start;
+                }
+            }
+            specs.push_back( std::move( spec ) );
+        }
+        return specs;
+    }
+};
+
+// Applies one typed declaration. Returns false when the property is not a
+// typed property (transitions, animations and custom properties).
+bool
+applyTypedProperty( ComputedStyle& style, const std::string& property, std::string_view value )
+{
+    if ( property == "color" )
+    {
+        if ( auto color = Color::parse( value ) )
+        {
+            style.color = *color;
+        }
+    }
+    else if ( property == "background-color" )
+    {
+        if ( auto color = Color::parse( value ) )
+        {
+            style.background_color = *color;
+        }
+    }
+    else if ( property == "border-color" )
+    {
+        if ( auto color = Color::parse( value ) )
+        {
+            style.border_color = *color;
+        }
+    }
+    else if ( property == "border-radius" )
+    {
+        if ( auto length = Length::parse( value ) )
+        {
+            style.border_radius = *length;
+        }
+    }
+    else if ( property == "border-width" )
+    {
+        if ( auto length = Length::parse( value ) )
+        {
+            style.border_width = std::max( 0.0, length->resolve() );
+        }
+        else if ( auto number = parseNumber( value ) )
+        {
+            style.border_width = std::max( 0.0, *number );
+        }
+    }
+    else if ( property == "font-size" )
+    {
+        if ( auto length = Length::parse( value ) )
+        {
+            style.font_size = *length;
+        }
+    }
+    else if ( property == "font-family" )
+    {
+        style.font_family = unquote( value );
+    }
+    else if ( property == "font-weight" )
+    {
+        if ( auto weight = parseFontWeight( value ) )
+        {
+            style.font_weight = *weight;
+        }
+    }
+    else if ( property == "opacity" )
+    {
+        if ( auto number = parseNumber( value ) )
+        {
+            style.opacity = std::clamp( *number, 0.0, 1.0 );
+        }
+    }
+    else
+    {
+        return false;
+    }
+    return true;
+}
+
+bool
+isDirection( std::string_view text )
+{
+    return text == "normal" || text == "reverse" || text == "alternate" || text == "alternate-reverse";
+}
+
+bool
+isFillMode( std::string_view text )
+{
+    return text == "none" || text == "forwards" || text == "backwards" || text == "both";
+}
+
+// Collects the animation shorthand and longhands in cascade order.
+struct AnimationBuilder
+{
+    bool touched = false;
+    std::vector< std::string > names;
+    std::vector< std::string > durations;
+    std::vector< std::string > delays;
+    std::vector< std::string > iterations;
+    std::vector< std::string > timings;
+    std::vector< std::string > directions;
+    std::vector< std::string > fills;
+
+    void setList( std::vector< std::string >& target, std::string_view value )
+    {
+        touched = true;
+        target.clear();
+        for ( const std::string_view part : splitCommas( value ) )
+        {
+            if ( !part.empty() )
+            {
+                target.emplace_back( part );
+            }
+        }
+    }
+
+    void parseShorthand( std::string_view value )
+    {
+        touched = true;
+        names.clear();
+        durations.clear();
+        delays.clear();
+        iterations.clear();
+        timings.clear();
+        directions.clear();
+        fills.clear();
+
+        if ( trimmed( value ) == "none" )
+        {
+            return;
+        }
+
+        for ( const std::string_view part : splitCommas( value ) )
+        {
+            std::string name;
+            std::string duration;
+            std::string delay;
+            std::string iteration;
+            std::string timing;
+            std::string direction;
+            std::string fill;
+            for ( const std::string_view token : splitWhitespace( part ) )
+            {
+                const std::string lowered = [ & ]
+                {
+                    std::string text( token );
+                    std::transform( text.begin(), text.end(), text.begin(), []( unsigned char c )
+                                    { return static_cast< char >( std::tolower( c ) ); } );
+                    return text;
+                }( );
+                if ( parseTime( token ) )
+                {
+                    if ( duration.empty() )
+                    {
+                        duration = std::string( token );
+                    }
+                    else if ( delay.empty() )
+                    {
+                        delay = std::string( token );
+                    }
+                }
+                else if ( parseTiming( token ) )
+                {
+                    timing = std::string( token );
+                }
+                else if ( lowered == "infinite" || ( parseNumber( token ) && lowered != "none" ) )
+                {
+                    iteration = std::string( token );
+                }
+                else if ( isDirection( lowered ) )
+                {
+                    direction = std::string( token );
+                }
+                else if ( isFillMode( lowered ) && lowered != "none" )
+                {
+                    fill = std::string( token );
+                }
+                else
+                {
+                    name = std::string( token );
+                }
+            }
+            names.push_back( name );
+            durations.push_back( std::move( duration ) );
+            delays.push_back( std::move( delay ) );
+            iterations.push_back( std::move( iteration ) );
+            timings.push_back( std::move( timing ) );
+            directions.push_back( std::move( direction ) );
+            fills.push_back( std::move( fill ) );
+        }
+    }
+
+    std::vector< AnimationSpec > build() const
+    {
+        std::vector< AnimationSpec > specs;
+        if ( !touched )
+        {
+            return specs;
+        }
+
+        const std::size_t count = names.size();
+        for ( std::size_t i = 0; i < count; ++i )
+        {
+            AnimationSpec spec;
+            spec.name = names[ i ];
+            if ( spec.name.empty() || spec.name == "none" )
+            {
+                continue;
+            }
+            if ( !durations.empty() && !durations[ i % durations.size() ].empty() )
+            {
+                spec.duration = parseTime( durations[ i % durations.size() ] ).value_or( 0 );
+            }
+            if ( !delays.empty() && !delays[ i % delays.size() ].empty() )
+            {
+                spec.delay = parseTime( delays[ i % delays.size() ] ).value_or( 0 );
+            }
+            if ( !iterations.empty() && !iterations[ i % iterations.size() ].empty() )
+            {
+                const std::string& iteration = iterations[ i % iterations.size() ];
+                if ( iteration == "infinite" )
+                {
+                    spec.iterations = std::numeric_limits< double >::infinity();
+                }
+                else
+                {
+                    spec.iterations = parseNumber( iteration ).value_or( 1 );
+                }
+            }
+            if ( !timings.empty() && !timings[ i % timings.size() ].empty() )
+            {
+                const auto timing = parseTiming( timings[ i % timings.size() ] );
+                if ( timing )
+                {
+                    spec.timing = timing->bezier;
+                    spec.timing_steps = timing->steps;
+                    spec.timing_step_start = timing->step_start;
+                }
+            }
+            const std::string direction
+                = directions.empty() || directions[ i % directions.size() ].empty() ? "normal"
+                                                                                   : directions[ i % directions.size() ];
+            spec.reverse = direction == "reverse" || direction == "alternate-reverse";
+            spec.alternate = direction == "alternate" || direction == "alternate-reverse";
+            const std::string fill
+                = fills.empty() || fills[ i % fills.size() ].empty() ? "none" : fills[ i % fills.size() ];
+            spec.fill_backwards = fill == "backwards" || fill == "both";
+            spec.fill_forwards = fill == "forwards" || fill == "both";
+            specs.push_back( std::move( spec ) );
+        }
+        return specs;
+    }
+};
+
 }  // namespace
 
-StyleResolver::StyleResolver( const StyleSheet& sheet, const StyleNode& root )
+StyleResolver::StyleResolver( const StyleSheet& sheet, const StyleNode& root, bool reduced_motion )
     : m_sheet( &sheet )
+    , m_dark( root.hasClass( "dark" ) || root.hasState( "dark" ) )
+    , m_reduced_motion( reduced_motion )
 {
     std::map< std::string, std::string > declared;
-    for ( const auto& [ specificity, rule ] : orderedRules( sheet, root ) )
+    for ( const auto& [ specificity, rule ] : orderedRules( sheet, root, m_dark, m_reduced_motion ) )
     {
         (void)specificity;
         for ( const Declaration& declaration : rule->declarations )
@@ -174,7 +782,7 @@ StyleResolver::compute( const StyleNode& node ) const
     std::map< std::string, std::string > declared = m_variables;
     for ( const StyleNode* current : chain )
     {
-        for ( const auto& [ specificity, rule ] : orderedRules( *m_sheet, *current ) )
+        for ( const auto& [ specificity, rule ] : orderedRules( *m_sheet, *current, m_dark, m_reduced_motion ) )
         {
             (void)specificity;
             for ( const Declaration& declaration : rule->declarations )
@@ -196,8 +804,10 @@ StyleResolver::compute( const StyleNode& node ) const
 
     ComputedStyle style;
     style.custom_properties = variables;
+    TransitionBuilder transitions;
+    AnimationBuilder animations;
 
-    for ( const auto& [ specificity, rule ] : orderedRules( *m_sheet, node ) )
+    for ( const auto& [ specificity, rule ] : orderedRules( *m_sheet, node, m_dark, m_reduced_motion ) )
     {
         (void)specificity;
         for ( const Declaration& declaration : rule->declarations )
@@ -215,73 +825,102 @@ StyleResolver::compute( const StyleNode& node ) const
             }
 
             const std::string& property = declaration.property;
-            if ( property == "color" )
+            if ( applyTypedProperty( style, property, *value ) )
             {
-                if ( auto color = Color::parse( *value ) )
-                {
-                    style.color = *color;
-                }
+                continue;
             }
-            else if ( property == "background-color" )
+            if ( property == "transition" )
             {
-                if ( auto color = Color::parse( *value ) )
-                {
-                    style.background_color = *color;
-                }
+                transitions.parseShorthand( *value );
             }
-            else if ( property == "border-color" )
+            else if ( property == "transition-property" )
             {
-                if ( auto color = Color::parse( *value ) )
-                {
-                    style.border_color = *color;
-                }
+                transitions.setList( transitions.properties, *value );
             }
-            else if ( property == "border-radius" )
+            else if ( property == "transition-duration" )
             {
-                if ( auto length = Length::parse( *value ) )
-                {
-                    style.border_radius = *length;
-                }
+                transitions.setList( transitions.durations, *value );
             }
-            else if ( property == "border-width" )
+            else if ( property == "transition-delay" )
             {
-                if ( auto length = Length::parse( *value ) )
-                {
-                    style.border_width = std::max( 0.0, length->resolve() );
-                }
-                else if ( auto number = parseNumber( *value ) )
-                {
-                    style.border_width = std::max( 0.0, *number );
-                }
+                transitions.setList( transitions.delays, *value );
             }
-            else if ( property == "font-size" )
+            else if ( property == "transition-timing-function" )
             {
-                if ( auto length = Length::parse( *value ) )
-                {
-                    style.font_size = *length;
-                }
+                transitions.setList( transitions.timings, *value );
             }
-            else if ( property == "font-family" )
+            else if ( property == "animation" )
             {
-                style.font_family = unquote( *value );
+                animations.parseShorthand( *value );
             }
-            else if ( property == "font-weight" )
+            else if ( property == "animation-name" )
             {
-                if ( auto weight = parseFontWeight( *value ) )
-                {
-                    style.font_weight = *weight;
-                }
+                animations.setList( animations.names, *value );
             }
-            else if ( property == "opacity" )
+            else if ( property == "animation-duration" )
             {
-                if ( auto number = parseNumber( *value ) )
-                {
-                    style.opacity = std::clamp( *number, 0.0, 1.0 );
-                }
+                animations.setList( animations.durations, *value );
+            }
+            else if ( property == "animation-delay" )
+            {
+                animations.setList( animations.delays, *value );
+            }
+            else if ( property == "animation-iteration-count" )
+            {
+                animations.setList( animations.iterations, *value );
+            }
+            else if ( property == "animation-timing-function" )
+            {
+                animations.setList( animations.timings, *value );
+            }
+            else if ( property == "animation-direction" )
+            {
+                animations.setList( animations.directions, *value );
+            }
+            else if ( property == "animation-fill-mode" )
+            {
+                animations.setList( animations.fills, *value );
             }
         }
     }
+
+    style.transitions = transitions.build();
+    style.animations = animations.build();
     return style;
+}
+
+std::vector< ResolvedKeyframeStep >
+StyleResolver::resolveKeyframes( std::string_view name,
+                                 const std::map< std::string, std::string >& variables ) const
+{
+    std::vector< ResolvedKeyframeStep > result;
+    if ( !m_sheet )
+    {
+        return result;
+    }
+    const Keyframes* frames = m_sheet->keyframes( name );
+    if ( !frames )
+    {
+        return result;
+    }
+
+    for ( const KeyframeStep& step : frames->steps )
+    {
+        ResolvedKeyframeStep resolved;
+        resolved.offset = step.offset;
+        for ( const Declaration& declaration : step.declarations )
+        {
+            std::set< std::string > active;
+            const auto value = resolveValue( declaration.value, variables, active, 0 );
+            if ( !value )
+            {
+                continue;
+            }
+            applyTypedProperty( resolved.style, declaration.property, *value );
+        }
+        result.push_back( std::move( resolved ) );
+    }
+    return result;
 }
 
 }  // namespace Lingmo::render

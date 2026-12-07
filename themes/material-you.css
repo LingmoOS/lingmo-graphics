@@ -1,0 +1,221 @@
+/* SPDX-FileCopyrightText: 2026 LingmoOS Contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * Material Design 3 (Material You) theme for the lingmo-graphics reference
+ * widgets. Token values follow BeerCSS (MIT), which mirrors the Material 3
+ * baseline palette. https://github.com/beercss/beercss
+ */
+
+:root {
+    --primary: #6750a4;
+    --on-primary: #ffffff;
+    --primary-container: #e9ddff;
+    --on-primary-container: #22005d;
+    --secondary: #625b71;
+    --on-secondary: #ffffff;
+    --secondary-container: #e8def8;
+    --on-secondary-container: #1e192b;
+    --error: #ba1a1a;
+    --on-error: #ffffff;
+    --error-container: #ffdad6;
+    --on-error-container: #410002;
+
+    --background: #fffbff;
+    --on-background: #1c1b1e;
+    --surface: #fdf8fd;
+    --on-surface: #1c1b1e;
+    --surface-variant: #e7e0eb;
+    --on-surface-variant: #49454e;
+    --outline: #7a757f;
+    --outline-variant: #cac4cf;
+    --surface-container-lowest: #ffffff;
+    --surface-container-low: #f7f2f7;
+    --surface-container: #f2ecf1;
+    --surface-container-high: #ece7eb;
+    --surface-container-highest: #e6e1e6;
+
+    /* State layers, precomputed from the baseline palette. */
+    --primary-hover: #735eab;
+    --primary-pressed: #7965af;
+    --outline-hover: #f3edf8;
+    --disabled-background: #e4e0e4;
+    --disabled-foreground: #a9a6aa;
+
+    --panel: var(--surface-container-low);
+    --text: var(--on-background);
+    --muted: var(--on-surface-variant);
+    --disabled-text: var(--disabled-foreground);
+    --highlight: var(--primary);
+    --highlighted-text: var(--on-primary);
+    --button-background: var(--primary);
+    --button-hover: var(--primary-hover);
+    --field-background: var(--surface-container-highest);
+    --border: var(--outline-variant);
+    --placeholder-text: var(--on-surface-variant);
+    --switch-track: var(--surface-container-highest);
+    --switch-handle: var(--outline);
+    --switch-handle-on: var(--on-primary);
+    --radius-small: 8px;
+    --radius-medium: 12px;
+    --radius-large: 16px;
+    --font-size: 14px;
+    --checkbox-size: 18px;
+    --switch-track-width: 52px;
+    --switch-track-height: 32px;
+    --switch-thumb-size: 24px;
+    --field-padding: 12px;
+
+    --colorStrokeFocus1: var(--background);
+    --colorStrokeFocus2: var(--primary);
+}
+
+:root.dark {
+    --primary: #cfbcff;
+    --on-primary: #381e72;
+    --primary-container: #4f378a;
+    --on-primary-container: #e9ddff;
+    --secondary: #cbc2db;
+    --on-secondary: #332d41;
+    --secondary-container: #4a4458;
+    --on-secondary-container: #e8def8;
+    --error: #ffb4ab;
+    --on-error: #690005;
+    --error-container: #93000a;
+    --on-error-container: #ffb4ab;
+
+    --background: #1c1b1e;
+    --on-background: #e6e1e6;
+    --surface: #141316;
+    --on-surface: #e6e1e6;
+    --surface-variant: #49454e;
+    --on-surface-variant: #cac4cf;
+    --outline: #948f99;
+    --outline-variant: #49454e;
+    --surface-container-lowest: #0f0e11;
+    --surface-container-low: #1c1b1e;
+    --surface-container: #201f22;
+    --surface-container-high: #2b292d;
+    --surface-container-highest: #363438;
+
+    --primary-hover: #c3aff4;
+    --primary-pressed: #bda9ee;
+    --outline-hover: #2a2830;
+    --disabled-background: #343336;
+    --disabled-foreground: #69666a;
+
+    --switch-handle: var(--outline);
+    --switch-handle-on: var(--on-primary);
+}
+
+Label.title {
+    color: var(--on-background);
+    font-size: 24px;
+    font-weight: 500;
+}
+
+Label.muted {
+    color: var(--on-surface-variant);
+    font-size: 13px;
+}
+
+Label.card {
+    background-color: var(--surface-container-low);
+    border-radius: 12px;
+}
+
+Button {
+    background-color: var(--primary);
+    color: var(--on-primary);
+    border-color: transparent;
+    border-width: 0;
+    border-radius: 20px;
+    font-size: 14px;
+    font-weight: 500;
+    transition: background-color 200ms ease, color 200ms ease, border-color 200ms ease, border-width 200ms ease;
+}
+
+Button:hover {
+    background-color: var(--primary-hover);
+}
+
+Button:active {
+    background-color: var(--primary-pressed);
+}
+
+Button:disabled {
+    background-color: var(--disabled-background);
+    color: var(--disabled-foreground);
+    opacity: 1;
+}
+
+Button.primary {
+    background-color: var(--primary);
+    border-color: transparent;
+    color: var(--on-primary);
+}
+
+Button.primary:hover {
+    background-color: var(--primary-hover);
+}
+
+Button.primary:active {
+    background-color: var(--primary-pressed);
+}
+
+Button.outline,
+Button.secondary {
+    background-color: transparent;
+    border-color: var(--outline);
+    border-width: 1px;
+    color: var(--primary);
+}
+
+Button.outline:hover,
+Button.secondary:hover,
+Button.outline:active,
+Button.secondary:active {
+    background-color: var(--outline-hover);
+}
+
+Button.subtle {
+    background-color: transparent;
+    border-width: 0;
+    color: var(--primary);
+}
+
+Button.subtle:hover {
+    background-color: var(--outline-hover);
+}
+
+CheckBox {
+    color: var(--on-surface);
+    font-size: 14px;
+    background-color: var(--surface-container-lowest);
+    border-color: var(--outline);
+    border-width: 2px;
+    border-radius: 2px;
+    transition: background-color 200ms ease, border-color 200ms ease;
+}
+
+Switch {
+    transition: background-color 200ms ease, color 200ms ease;
+}
+
+CheckBox:disabled {
+    color: var(--disabled-foreground);
+}
+
+TextField {
+    background-color: var(--surface-container-highest);
+    border-color: var(--outline);
+    border-width: 1px;
+    border-radius: 4px;
+    color: var(--on-surface);
+    font-size: 14px;
+    transition: background-color 200ms ease, border-color 200ms ease, border-width 200ms ease;
+}
+
+TextField:focus {
+    border-color: var(--primary);
+    border-width: 2px;
+}
