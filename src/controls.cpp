@@ -71,27 +71,31 @@ paintShadows( Canvas& canvas,
               double radius,
               const ComputedStyle& style,
               double fontSizeValue,
-              double opacity )
+              double opacity,
+              bool inset )
 {
     // The first declared layer paints on top, so draw from the last one.
     for ( auto it = style.box_shadows.rbegin(); it != style.box_shadows.rend(); ++it )
     {
         const BoxShadow& shadow = *it;
-        // Inset shadows need a clip; the reference canvas paints the outer
-        // layers only. The parsed inset flag is still available to hosts.
-        if ( shadow.inset )
+        if ( shadow.inset != inset )
         {
             continue;
         }
         Color color = shadow.color;
         color.alpha = std::uint8_t( std::clamp( std::lround( double( color.alpha ) * opacity ), 0L, 255L ) );
-        canvas.fillShadow( rect,
-                           radius,
-                           shadow.offset_x.resolve( rect.width, fontSizeValue ),
-                           shadow.offset_y.resolve( rect.height, fontSizeValue ),
-                           shadow.blur.resolve( rect.height, fontSizeValue ),
-                           shadow.spread.resolve( rect.height, fontSizeValue ),
-                           color );
+        const double offsetX = shadow.offset_x.resolve( rect.width, fontSizeValue );
+        const double offsetY = shadow.offset_y.resolve( rect.height, fontSizeValue );
+        const double blur = shadow.blur.resolve( rect.height, fontSizeValue );
+        const double spread = shadow.spread.resolve( rect.height, fontSizeValue );
+        if ( inset )
+        {
+            canvas.fillInsetShadow( rect, radius, offsetX, offsetY, blur, spread, color );
+        }
+        else
+        {
+            canvas.fillShadow( rect, radius, offsetX, offsetY, blur, spread, color );
+        }
     }
 }
 
@@ -141,8 +145,10 @@ Button::paintSelf( Canvas& canvas ) const
     {
         background = withOpacity( background, *computed.opacity );
     }
-    paintShadows( canvas, rect, radius, computed, size, computed.opacity.value_or( 1.0 ) );
+    paintShadows( canvas, rect, radius, computed, size, computed.opacity.value_or( 1.0 ), false );
     canvas.fillRoundedRect( rect, radius, background );
+    // Inset shadows sit above the background but below the border and text.
+    paintShadows( canvas, rect, radius, computed, size, computed.opacity.value_or( 1.0 ), true );
 
     const double border = computed.border_width.value_or( 0 );
     if ( border > 0 )
@@ -329,9 +335,10 @@ TextField::paintSelf( Canvas& canvas ) const
     const int weight = computed.font_weight.value_or( 400 );
     const double radius = radiusFor( computed, rect.height, size, themeLength( "--radius-medium", 8 ) );
 
-    paintShadows( canvas, rect, radius, computed, size, computed.opacity.value_or( 1.0 ) );
+    paintShadows( canvas, rect, radius, computed, size, computed.opacity.value_or( 1.0 ), false );
     canvas.fillRoundedRect(
         rect, radius, computed.background_color.value_or( themeColor( "--field-background", { 0xFF, 0xFF, 0xFF } ) ) );
+    paintShadows( canvas, rect, radius, computed, size, computed.opacity.value_or( 1.0 ), true );
     const double border = computed.border_width.value_or( 1 );
     if ( border > 0 )
     {

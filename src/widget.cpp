@@ -23,6 +23,68 @@ namespace
 
 constexpr Color kTransparent { 0, 0, 0, 0 };
 
+using AffineMatrix = std::array< double, 6 >;
+
+// Composition of two CSS matrices: applies `right` first, then `left`.
+AffineMatrix
+multiplyMatrix( const AffineMatrix& left, const AffineMatrix& right )
+{
+    return { left[ 0 ] * right[ 0 ] + left[ 2 ] * right[ 1 ],
+             left[ 1 ] * right[ 0 ] + left[ 3 ] * right[ 1 ],
+             left[ 0 ] * right[ 2 ] + left[ 2 ] * right[ 3 ],
+             left[ 1 ] * right[ 2 ] + left[ 3 ] * right[ 3 ],
+             left[ 0 ] * right[ 4 ] + left[ 2 ] * right[ 5 ] + left[ 4 ],
+             left[ 1 ] * right[ 4 ] + left[ 3 ] * right[ 5 ] + left[ 5 ] };
+}
+
+// The composed `transform` around `transform-origin` (default: bounds centre).
+AffineMatrix
+transformMatrix( const ComputedStyle& style, const Rect& bounds )
+{
+    const double originX = bounds.x
+        + ( style.transform_origin_x ? style.transform_origin_x->resolve( bounds.width ) : bounds.width / 2.0 );
+    const double originY = bounds.y
+        + ( style.transform_origin_y ? style.transform_origin_y->resolve( bounds.height ) : bounds.height / 2.0 );
+
+    AffineMatrix combined { 1, 0, 0, 1, 0, 0 };
+    for ( const TransformFunction& function : style.transforms )
+    {
+        AffineMatrix step { 1, 0, 0, 1, 0, 0 };
+        switch ( function.kind )
+        {
+        case TransformFunction::Kind::Translate:
+            step[ 4 ] = function.x.resolve( bounds.width );
+            step[ 5 ] = function.y.resolve( bounds.height );
+            break;
+        case TransformFunction::Kind::Scale:
+            step[ 0 ] = function.x.value;
+            step[ 3 ] = function.y.value;
+            break;
+        case TransformFunction::Kind::Rotate:
+            step[ 0 ] = std::cos( function.angle );
+            step[ 1 ] = std::sin( function.angle );
+            step[ 2 ] = -std::sin( function.angle );
+            step[ 3 ] = std::cos( function.angle );
+            break;
+        case TransformFunction::Kind::Matrix:
+            step = function.matrix;
+            break;
+        }
+        combined = multiplyMatrix( combined, step );
+    }
+
+    const AffineMatrix toOrigin { 1, 0, 0, 1, originX, originY };
+    const AffineMatrix fromOrigin { 1, 0, 0, 1, -originX, -originY };
+    return multiplyMatrix( multiplyMatrix( toOrigin, combined ), fromOrigin );
+}
+
+bool
+isIdentity( const AffineMatrix& matrix )
+{
+    return std::abs( matrix[ 0 ] - 1.0 ) < 1e-9 && std::abs( matrix[ 1 ] ) < 1e-9 && std::abs( matrix[ 2 ] ) < 1e-9
+        && std::abs( matrix[ 3 ] - 1.0 ) < 1e-9 && std::abs( matrix[ 4 ] ) < 1e-6 && std::abs( matrix[ 5 ] ) < 1e-6;
+}
+
 Color
 mixColor( Color from, Color to, double t )
 {
@@ -781,11 +843,51 @@ Widget::isAnimating() const
 void
 Widget::paint( Canvas& canvas ) const
 {
+    const ComputedStyle& computed = style();
     // `display: none` hides the subtree, as in CSS.
-    if ( style().display == Display::None )
+    if ( computed.display == Display::None )
     {
         return;
     }
+
+    // A non-identity transform renders the subtree offscreen and blits it back
+    // with the composed matrix, so children and shadows transform together.
+    if ( !computed.transforms.empty() )
+    {
+        const AffineMatrix matrix = transformMatrix( computed, m_bounds );
+        if ( !isIdentity( matrix ) )
+        {
+            double margin = 8.0;
+            for ( const BoxShadow& shadow : computed.box_shadows )
+            {
+                margin = std::max( margin,
+                                   std::abs( shadow.offset_x.resolve( m_bounds.width ) )
+                                           + std::abs( shadow.offset_y.resolve( m_bounds.height ) )
+                                           + std::abs( shadow.blur.resolve( m_bounds.height ) )
+                                           + std::abs( shadow.spread.resolve( m_bounds.height ) ) + 4.0 );
+            }
+            const Rect region { m_bounds.x - margin,
+                                m_bounds.y - margin,
+                                m_bounds.width + margin * 2.0,
+                                m_bounds.height + margin * 2.0 };
+            if ( region.width > 0.0 && region.height > 0.0 )
+            {
+                Canvas offscreen( int( std::ceil( region.width ) ),
+                                  int( std::ceil( region.height ) ),
+                                  canvas.supersample(),
+                                  canvas.renderScale() );
+                offscreen.setOrigin( region.x, region.y );
+                paintSelf( offscreen );
+                for ( const std::unique_ptr< Widget >& child : m_children )
+                {
+                    child->paint( offscreen );
+                }
+                canvas.drawImageTransformed( offscreen.image(), region, matrix );
+                return;
+            }
+        }
+    }
+
     paintSelf( canvas );
     for ( const std::unique_ptr< Widget >& child : m_children )
     {

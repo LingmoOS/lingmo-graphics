@@ -557,6 +557,8 @@ isSupportedProperty( std::string_view property )
         "align-items",
         "flex-wrap",
         "box-shadow",
+        "transform",
+        "transform-origin",
         "transition",
         "transition-property",
         "transition-duration",

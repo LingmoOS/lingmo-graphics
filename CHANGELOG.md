@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.0
+
+- `transform` parsing and rendering: `translate()`/`translateX()`/
+  `translateY()`, `scale()`/`scaleX()`/`scaleY()`, `rotate()` (`deg`, `rad`,
+  `grad`, `turn`) and `matrix()`, composed left to right around
+  `transform-origin` (keywords or lengths). `Widget::paint()` renders a
+  transformed subtree to an offscreen `Canvas` and blits it back with
+  `Canvas::drawImageTransformed()`.
+- `Canvas::setOrigin()` lets offscreen painting keep absolute widget bounds.
+- `box-shadow: inset` layers now render through `Canvas::fillInsetShadow()`,
+  clipped to the element's rounded shape and painted above the background but
+  below the border and text for Button and TextField.
+- Pseudo-elements and a full flex layout engine remain unsupported by design;
+  the reference tree keeps explicit widget bounds.
+- Version 0.3.0.
+
 ## 0.2.0
 
 - `@supports` blocks with `(property: value)` conditions joined by `and`/`or`

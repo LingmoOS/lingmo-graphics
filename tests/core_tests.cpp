@@ -350,6 +350,37 @@ TEST( ResolverTest, CascadesBySpecificityAndSourceOrder )
     EXPECT_EQ( render::Color::parse( "#222222" )->argb(), resolver.compute( both ).color->argb() );
 }
 
+TEST( ResolverTest, ParsesTransformAndTransformOrigin )
+{
+    const auto parsed = render::StyleSheet::parse(
+        "Button { transform: translate(10px, 5%) rotate(90deg) scale(2); "
+        "transform-origin: left top; }\n" );
+    ASSERT_TRUE( parsed.ok() );
+
+    const render::StyleResolver resolver( parsed.sheet, render::StyleNode::root() );
+    render::StyleNode node;
+    node.type = "Button";
+    const auto style = resolver.compute( node );
+
+    ASSERT_EQ( 3u, style.transforms.size() );
+    EXPECT_EQ( render::TransformFunction::Kind::Translate, style.transforms[ 0 ].kind );
+    EXPECT_DOUBLE_EQ( 10, style.transforms[ 0 ].x.value );
+    EXPECT_EQ( render::Length::Unit::Percent, style.transforms[ 0 ].y.unit );
+    EXPECT_DOUBLE_EQ( 5, style.transforms[ 0 ].y.value );
+
+    EXPECT_EQ( render::TransformFunction::Kind::Rotate, style.transforms[ 1 ].kind );
+    EXPECT_NEAR( 3.14159265358979323846 / 2.0, style.transforms[ 1 ].angle, 1e-9 );
+
+    EXPECT_EQ( render::TransformFunction::Kind::Scale, style.transforms[ 2 ].kind );
+    EXPECT_DOUBLE_EQ( 2, style.transforms[ 2 ].x.value );
+    EXPECT_DOUBLE_EQ( 2, style.transforms[ 2 ].y.value );
+
+    ASSERT_TRUE( style.transform_origin_x );
+    ASSERT_TRUE( style.transform_origin_y );
+    EXPECT_DOUBLE_EQ( 0, style.transform_origin_x->value );
+    EXPECT_DOUBLE_EQ( 0, style.transform_origin_y->value );
+}
+
 TEST( ResolverTest, VariablesFallBackAndDarkRoot )
 {
     const render::ParseResult parsed = render::StyleSheet::parse( kTheme );

@@ -113,10 +113,12 @@ importing file, with cycles and depth reported as errors. Box-model declarations
 (`padding`, `margin`, `width`, `height`, `min-*`, `max-*`, `gap`), `display`
 (including `display: none`), the flex container properties and `box-shadow` are
 parsed into `ComputedStyle`; reference widgets apply padding to their content
-box and paint outer shadows.
+box and paint outer shadows. `box-shadow` inset layers are rendered inside the
+element, and `transform` (`translate`, `scale`, `rotate`, `matrix` around
+`transform-origin`) paints the subtree offscreen and blits it back transformed.
 
-Not supported: pseudo-elements, `transform`, inset shadow painting and a full
-flex layout engine (the reference tree keeps explicit bounds). See
+Not supported: pseudo-elements and a full flex layout engine (the reference
+tree keeps explicit bounds). See
 [Writing a theme](docs/theme-authoring.md) and
 [Architecture](docs/architecture.md).
 

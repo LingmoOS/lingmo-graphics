@@ -100,6 +100,26 @@ enum class FlexWrap
     WrapReverse,
 };
 
+// One entry of the `transform` property. Translate lengths resolve against
+// the element's bounds; scale stores unitless factors in `x`/`y` values and
+// rotate stores radians in `angle`.
+struct TransformFunction
+{
+    enum class Kind
+    {
+        Translate,
+        Scale,
+        Rotate,
+        Matrix,
+    };
+
+    Kind kind = Kind::Translate;
+    Length x { 0, Length::Unit::Pixels };
+    Length y { 0, Length::Unit::Pixels };
+    double angle = 0;
+    std::array< double, 6 > matrix { 1, 0, 0, 1, 0, 0 };
+};
+
 // The four edges of a padding or margin box.
 struct Edges
 {
@@ -145,6 +165,12 @@ struct ComputedStyle
     // `box-shadow` layers in declaration order; the first layer paints on top,
     // as in CSS. `display: none` skips painting.
     std::vector< BoxShadow > box_shadows;
+
+    // `transform` functions applied left to right around `transform-origin`
+    // (percentages resolve against the element's bounds).
+    std::vector< TransformFunction > transforms;
+    std::optional< Length > transform_origin_x;
+    std::optional< Length > transform_origin_y;
 
     // Transitions and animations that apply to this node, in declaration order.
     std::vector< TransitionSpec > transitions;

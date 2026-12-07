@@ -335,6 +335,76 @@ TEST( ReferenceWidgetTest, PaintsBoxShadowBehindTheWidget )
     EXPECT_EQ( 0xFFFFFFFFu, image.pixel( 60, 25 ) );
 }
 
+TEST( ReferenceWidgetTest, AppliesTranslateTransformWhenPainting )
+{
+    const auto parsed = render::StyleSheet::parse(
+        "Button { background-color: #ff0000; border-width: 0; border-radius: 0; "
+        "transform: translate(40px, 0); }\n" );
+    ASSERT_TRUE( parsed.ok() ) << parsed.errors.front().message;
+    const render::StyleContext context( parsed.sheet );
+
+    render::Canvas canvas( 180, 80, 2 );
+    canvas.clear( render::Color { 0xFF, 0xFF, 0xFF } );
+
+    render::Button button;
+    button.setBounds( { 20, 20, 60, 40 } );
+    button.setContext( &context );
+    button.paint( canvas );
+
+    const render::Image image = canvas.image();
+    // The original spot is untouched, the shifted copy carries the background.
+    EXPECT_EQ( 0xFFFFFFFFu, image.pixel( 30, 40 ) );
+    const std::uint32_t moved = image.pixel( 95, 40 );
+    EXPECT_NEAR( 0xFF, red( moved ), 2 );
+    EXPECT_NEAR( 0x00, green( moved ), 2 );
+}
+
+TEST( ReferenceWidgetTest, ScalesAroundTransformOrigin )
+{
+    const auto parsed = render::StyleSheet::parse(
+        "Button { background-color: #ff0000; border-width: 0; border-radius: 0; "
+        "transform: scale(2); transform-origin: left top; }\n" );
+    ASSERT_TRUE( parsed.ok() ) << parsed.errors.front().message;
+    const render::StyleContext context( parsed.sheet );
+
+    render::Canvas canvas( 160, 120, 2 );
+    canvas.clear( render::Color { 0xFF, 0xFF, 0xFF } );
+
+    render::Button button;
+    button.setBounds( { 20, 20, 30, 20 } );
+    button.setContext( &context );
+    button.paint( canvas );
+
+    const render::Image image = canvas.image();
+    // Scaling by two around the top-left corner doubles the painted area.
+    EXPECT_NEAR( 0xFF, red( image.pixel( 70, 55 ) ), 2 );
+    EXPECT_EQ( 0xFFFFFFFFu, image.pixel( 70, 70 ) );
+}
+
+TEST( ReferenceWidgetTest, PaintsInsetBoxShadowInsideTheWidget )
+{
+    const auto parsed = render::StyleSheet::parse(
+        "TextField { background-color: #ffffff; border-width: 0; border-radius: 0; "
+        "box-shadow: inset 0 0 0 6px #ff0000; }\n" );
+    ASSERT_TRUE( parsed.ok() ) << parsed.errors.front().message;
+    const render::StyleContext context( parsed.sheet );
+
+    render::Canvas canvas( 160, 80, 2 );
+    canvas.clear( render::Color { 0xFF, 0xFF, 0xFF } );
+
+    render::TextField field;
+    field.setBounds( { 20, 20, 100, 40 } );
+    field.setContext( &context );
+    field.paint( canvas );
+
+    const render::Image image = canvas.image();
+    const std::uint32_t edge = image.pixel( 24, 40 );
+    EXPECT_NEAR( 0xFF, red( edge ), 2 );
+    EXPECT_NEAR( 0x00, green( edge ), 2 );
+    // The centre keeps the background colour.
+    EXPECT_EQ( 0xFFFFFFFFu, image.pixel( 70, 40 ) );
+}
+
 TEST( ReferenceWidgetTest, AppliesPaddingToTheContentBox )
 {
     auto firstInkColumn = []( bool padded )

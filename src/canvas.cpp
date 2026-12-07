@@ -73,6 +73,13 @@ Canvas::clear( Color color )
 }
 
 void
+Canvas::setOrigin( double x, double y )
+{
+    m_originX = x;
+    m_originY = y;
+}
+
+void
 Canvas::blend( int x, int y, Color color )
 {
     const int width = m_width * m_scale;
@@ -109,10 +116,10 @@ void
 Canvas::fillRect( const Rect& rect, Color color )
 {
     const double scale = double( m_scale );
-    const int x0 = std::max( 0, int( std::floor( rect.x * scale ) ) );
-    const int y0 = std::max( 0, int( std::floor( rect.y * scale ) ) );
-    const int x1 = std::min( m_width * m_scale, int( std::ceil( rect.right() * scale ) ) );
-    const int y1 = std::min( m_height * m_scale, int( std::ceil( rect.bottom() * scale ) ) );
+    const int x0 = std::max( 0, int( std::floor( ( rect.x - m_originX ) * scale ) ) );
+    const int y0 = std::max( 0, int( std::floor( ( rect.y - m_originY ) * scale ) ) );
+    const int x1 = std::min( m_width * m_scale, int( std::ceil( ( rect.right() - m_originX ) * scale ) ) );
+    const int y1 = std::min( m_height * m_scale, int( std::ceil( ( rect.bottom() - m_originY ) * scale ) ) );
     for ( int y = y0; y < y1; ++y )
     {
         for ( int x = x0; x < x1; ++x )
@@ -126,7 +133,10 @@ void
 Canvas::fillRoundedRect( const Rect& rect, double radius, Color color )
 {
     const double scale = double( m_scale );
-    Rect scaled { rect.x * scale, rect.y * scale, rect.width * scale, rect.height * scale };
+    Rect scaled { ( rect.x - m_originX ) * scale,
+                  ( rect.y - m_originY ) * scale,
+                  rect.width * scale,
+                  rect.height * scale };
     const int x0 = std::max( 0, int( std::floor( scaled.x ) ) - 1 );
     const int y0 = std::max( 0, int( std::floor( scaled.y ) ) - 1 );
     const int x1 = std::min( m_width * m_scale, int( std::ceil( scaled.right() ) ) + 1 );
@@ -166,7 +176,10 @@ Canvas::fillShadow( const Rect& rect,
     {
         return;
     }
-    const Rect scaled { shadow.x * scale, shadow.y * scale, shadow.width * scale, shadow.height * scale };
+    const Rect scaled { ( shadow.x - m_originX ) * scale,
+                        ( shadow.y - m_originY ) * scale,
+                        shadow.width * scale,
+                        shadow.height * scale };
     const double shadowRadius = std::max( 0.0, radius + spread ) * scale;
     const double softness = std::max( 0.0, blur * scale * 0.5 );
     const double padding = softness + 1.0;
@@ -203,6 +216,197 @@ Canvas::fillShadow( const Rect& rect,
 }
 
 void
+Canvas::fillInsetShadow( const Rect& rect,
+                         double radius,
+                         double offset_x,
+                         double offset_y,
+                         double blur,
+                         double spread,
+                         Color color )
+{
+    if ( color.alpha == 0 )
+    {
+        return;
+    }
+
+    const Rect inner { rect.x + offset_x + spread,
+                       rect.y + offset_y + spread,
+                       rect.width - spread * 2.0,
+                       rect.height - spread * 2.0 };
+    if ( inner.width <= 0.0 || inner.height <= 0.0 )
+    {
+        return;
+    }
+
+    const double scale = double( m_scale );
+    const Rect scaled { ( rect.x - m_originX ) * scale,
+                        ( rect.y - m_originY ) * scale,
+                        rect.width * scale,
+                        rect.height * scale };
+    const Rect scaledInner { ( inner.x - m_originX ) * scale,
+                             ( inner.y - m_originY ) * scale,
+                             inner.width * scale,
+                             inner.height * scale };
+    const double outerRadius = radius * scale;
+    const double innerRadius = std::max( 0.0, radius - spread ) * scale;
+    const double softness = std::max( 0.0, blur * scale * 0.5 );
+    const double padding = softness + 1.0;
+
+    const int x0 = std::max( 0, int( std::floor( scaled.x - padding ) ) );
+    const int y0 = std::max( 0, int( std::floor( scaled.y - padding ) ) );
+    const int x1 = std::min( m_width * m_scale, int( std::ceil( scaled.right() + padding ) ) );
+    const int y1 = std::min( m_height * m_scale, int( std::ceil( scaled.bottom() + padding ) ) );
+
+    for ( int y = y0; y < y1; ++y )
+    {
+        for ( int x = x0; x < x1; ++x )
+        {
+            // The shadow only paints inside the element's own rounded shape.
+            if ( roundedRectDistance( x + 0.5, y + 0.5, scaled, outerRadius ) > 0.0 )
+            {
+                continue;
+            }
+            const double distance = roundedRectDistance( x + 0.5, y + 0.5, scaledInner, innerRadius );
+            if ( distance <= 0.0 )
+            {
+                continue;
+            }
+            double coverage = 1.0;
+            if ( softness > 0.0 )
+            {
+                const double t = std::clamp( distance / ( softness * 2.0 ), 0.0, 1.0 );
+                coverage = t * t * ( 3.0 - 2.0 * t );
+            }
+            if ( coverage <= 0.0 )
+            {
+                continue;
+            }
+            Color ink = color;
+            ink.alpha = std::uint8_t( std::clamp( std::lround( double( color.alpha ) * coverage ), 0L, 255L ) );
+            blend( x, y, ink );
+        }
+    }
+}
+
+void
+Canvas::drawImageTransformed( const Image& source,
+                              const Rect& sourceLogical,
+                              const std::array< double, 6 >& matrix,
+                              double opacity )
+{
+    if ( source.isEmpty() || sourceLogical.width <= 0.0 || sourceLogical.height <= 0.0 || opacity <= 0.0 )
+    {
+        return;
+    }
+
+    const double a = matrix[ 0 ];
+    const double b = matrix[ 1 ];
+    const double c = matrix[ 2 ];
+    const double d = matrix[ 3 ];
+    const double e = matrix[ 4 ];
+    const double f = matrix[ 5 ];
+    const double determinant = a * d - b * c;
+    if ( std::abs( determinant ) < 1e-12 )
+    {
+        return;
+    }
+
+    // Transformed bounding box of the source rectangle in canvas coordinates.
+    const std::array< double, 4 > xs { sourceLogical.x, sourceLogical.right(), sourceLogical.right(), sourceLogical.x };
+    const std::array< double, 4 > ys { sourceLogical.y, sourceLogical.y, sourceLogical.bottom(), sourceLogical.bottom() };
+    double minX = xs[ 0 ];
+    double maxX = xs[ 0 ];
+    double minY = ys[ 0 ];
+    double maxY = ys[ 0 ];
+    for ( std::size_t i = 0; i < xs.size(); ++i )
+    {
+        const double x = a * xs[ i ] + c * ys[ i ] + e;
+        const double y = b * xs[ i ] + d * ys[ i ] + f;
+        minX = std::min( minX, x );
+        maxX = std::max( maxX, x );
+        minY = std::min( minY, y );
+        maxY = std::max( maxY, y );
+    }
+
+    const double scale = double( m_scale );
+    const int x0 = std::max( 0, int( std::floor( ( minX - m_originX ) * scale ) ) );
+    const int y0 = std::max( 0, int( std::floor( ( minY - m_originY ) * scale ) ) );
+    const int x1 = std::min( m_width * m_scale, int( std::ceil( ( maxX - m_originX ) * scale ) ) );
+    const int y1 = std::min( m_height * m_scale, int( std::ceil( ( maxY - m_originY ) * scale ) ) );
+
+    const double pixelRatioX = double( source.width() ) / sourceLogical.width;
+    const double pixelRatioY = double( source.height() ) / sourceLogical.height;
+    const double inverse = 1.0 / determinant;
+
+    for ( int y = y0; y < y1; ++y )
+    {
+        for ( int x = x0; x < x1; ++x )
+        {
+            // Map the device pixel centre back to logical canvas coordinates.
+            const double canvasX = m_originX + ( x + 0.5 ) / scale;
+            const double canvasY = m_originY + ( y + 0.5 ) / scale;
+            const double dx = canvasX - e;
+            const double dy = canvasY - f;
+            const double sourceX = ( d * dx - c * dy ) * inverse;
+            const double sourceY = ( -b * dx + a * dy ) * inverse;
+            if ( sourceX < sourceLogical.x || sourceX > sourceLogical.right() || sourceY < sourceLogical.y
+                 || sourceY > sourceLogical.bottom() )
+            {
+                continue;
+            }
+
+            // Bilinear sample in image pixels, with half-pixel centres.
+            const double imageX = std::clamp( ( sourceX - sourceLogical.x ) * pixelRatioX - 0.5,
+                                              0.0,
+                                              double( source.width() - 1 ) );
+            const double imageY = std::clamp( ( sourceY - sourceLogical.y ) * pixelRatioY - 0.5,
+                                              0.0,
+                                              double( source.height() - 1 ) );
+            const int ix = int( std::floor( imageX ) );
+            const int iy = int( std::floor( imageY ) );
+            const int ix2 = std::min( ix + 1, source.width() - 1 );
+            const int iy2 = std::min( iy + 1, source.height() - 1 );
+            const double fx = imageX - ix;
+            const double fy = imageY - iy;
+
+            const std::uint32_t p00 = source.pixel( ix, iy );
+            const std::uint32_t p10 = source.pixel( ix2, iy );
+            const std::uint32_t p01 = source.pixel( ix, iy2 );
+            const std::uint32_t p11 = source.pixel( ix2, iy2 );
+            const std::array< double, 4 > weights { ( 1.0 - fx ) * ( 1.0 - fy ),
+                                                    fx * ( 1.0 - fy ),
+                                                    ( 1.0 - fx ) * fy,
+                                                    fx * fy };
+            const std::array< std::uint32_t, 4 > samples { p00, p10, p01, p11 };
+            // Interpolate premultiplied colour so transparent edges do not
+            // darken the result.
+            double alphaSum = 0;
+            double redSum = 0;
+            double greenSum = 0;
+            double blueSum = 0;
+            for ( std::size_t i = 0; i < samples.size(); ++i )
+            {
+                const double alpha = double( samples[ i ] >> 24 ) * weights[ i ];
+                alphaSum += alpha;
+                redSum += double( ( samples[ i ] >> 16 ) & 0xFF ) * alpha;
+                greenSum += double( ( samples[ i ] >> 8 ) & 0xFF ) * alpha;
+                blueSum += double( samples[ i ] & 0xFF ) * alpha;
+            }
+            if ( alphaSum <= 0.0 )
+            {
+                continue;
+            }
+
+            Color ink { std::uint8_t( std::clamp( std::lround( redSum / alphaSum ), 0L, 255L ) ),
+                        std::uint8_t( std::clamp( std::lround( greenSum / alphaSum ), 0L, 255L ) ),
+                        std::uint8_t( std::clamp( std::lround( blueSum / alphaSum ), 0L, 255L ) ),
+                        std::uint8_t( std::clamp( std::lround( alphaSum * opacity ), 0L, 255L ) ) };
+            blend( x, y, ink );
+        }
+    }
+}
+
+void
 Canvas::strokeRoundedRect( const Rect& rect, double radius, double thickness, Color color )
 {
     if ( thickness <= 0 )
@@ -210,7 +414,10 @@ Canvas::strokeRoundedRect( const Rect& rect, double radius, double thickness, Co
         return;
     }
     const double scale = double( m_scale );
-    Rect scaled { rect.x * scale, rect.y * scale, rect.width * scale, rect.height * scale };
+    Rect scaled { ( rect.x - m_originX ) * scale,
+                  ( rect.y - m_originY ) * scale,
+                  rect.width * scale,
+                  rect.height * scale };
     const double half = thickness * scale / 2.0;
     const int x0 = std::max( 0, int( std::floor( scaled.x - half ) ) - 1 );
     const int y0 = std::max( 0, int( std::floor( scaled.y - half ) ) - 1 );
@@ -236,10 +443,10 @@ Canvas::drawLine( double x1, double y1, double x2, double y2, double thickness, 
         return;
     }
     const double scale = double( m_scale );
-    const double startX = x1 * scale;
-    const double startY = y1 * scale;
-    const double endX = x2 * scale;
-    const double endY = y2 * scale;
+    const double startX = ( x1 - m_originX ) * scale;
+    const double startY = ( y1 - m_originY ) * scale;
+    const double endX = ( x2 - m_originX ) * scale;
+    const double endY = ( y2 - m_originY ) * scale;
     const double half = thickness * scale / 2.0;
 
     const int left = std::max( 0, int( std::floor( std::min( startX, endX ) - half ) ) - 1 );
@@ -269,8 +476,8 @@ Canvas::drawText( double x, double baseline, std::string_view text, double pixel
                        pixelSize,
                        weight,
                        m_scale,
-                       x,
-                       baseline,
+                       x - m_originX,
+                       baseline - m_originY,
                        [ & ]( int glyphX, int glyphY, const std::uint8_t* bitmap, int pitch, int width, int height )
                        {
                            for ( int row = 0; row < height; ++row )

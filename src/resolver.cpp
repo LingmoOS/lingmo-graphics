@@ -743,6 +743,274 @@ applyBoxShadow( std::vector< BoxShadow >& shadows, std::string_view value )
     return true;
 }
 
+// `transform: none | translate()/scale()/rotate()/matrix()` functions.
+std::optional< double >
+parseAngle( std::string_view text )
+{
+    text = trimmed( text );
+    constexpr double kPi = 3.14159265358979323846;
+    double factor = kPi / 180.0;
+    if ( text.ends_with( "deg" ) )
+    {
+        text.remove_suffix( 3 );
+    }
+    else if ( text.ends_with( "rad" ) )
+    {
+        factor = 1.0;
+        text.remove_suffix( 3 );
+    }
+    else if ( text.ends_with( "grad" ) )
+    {
+        factor = kPi / 200.0;
+        text.remove_suffix( 4 );
+    }
+    else if ( text.ends_with( "turn" ) )
+    {
+        factor = kPi * 2.0;
+        text.remove_suffix( 4 );
+    }
+    const auto number = parseNumber( text );
+    if ( !number )
+    {
+        return std::nullopt;
+    }
+    return *number * factor;
+}
+
+std::vector< std::string_view >
+transformArguments( std::string_view inner )
+{
+    if ( inner.find( ',' ) != std::string_view::npos )
+    {
+        std::vector< std::string_view > parts = splitCommas( inner );
+        for ( std::string_view& part : parts )
+        {
+            part = trimmed( part );
+        }
+        return parts;
+    }
+    return splitWhitespace( inner );
+}
+
+bool
+parseTransformFunction( std::string_view token, TransformFunction& out )
+{
+    token = trimmed( token );
+    const std::size_t open = token.find( '(' );
+    if ( open == std::string_view::npos || !token.ends_with( ')' ) )
+    {
+        return false;
+    }
+    const std::string name = lowered( trimmed( token.substr( 0, open ) ) );
+    const std::vector< std::string_view > args
+        = transformArguments( trimmed( token.substr( open + 1, token.size() - open - 2 ) ) );
+
+    if ( name == "translate" || name == "translatex" || name == "translatey" )
+    {
+        if ( args.empty() || args.size() > 2 )
+        {
+            return false;
+        }
+        const auto x = Length::parse( args[ 0 ] );
+        if ( !x )
+        {
+            return false;
+        }
+        out.kind = TransformFunction::Kind::Translate;
+        out.x = *x;
+        out.y = { 0, Length::Unit::Pixels };
+        if ( args.size() == 2 )
+        {
+            const auto y = Length::parse( args[ 1 ] );
+            if ( !y )
+            {
+                return false;
+            }
+            out.y = *y;
+        }
+        if ( name == "translatey" )
+        {
+            out.y = out.x;
+            out.x = { 0, Length::Unit::Pixels };
+        }
+        return true;
+    }
+    if ( name == "scale" || name == "scalex" || name == "scaley" )
+    {
+        if ( args.empty() || args.size() > 2 )
+        {
+            return false;
+        }
+        const auto x = parseNumber( args[ 0 ] );
+        if ( !x )
+        {
+            return false;
+        }
+        out.kind = TransformFunction::Kind::Scale;
+        out.x = { *x, Length::Unit::None };
+        out.y = { *x, Length::Unit::None };
+        if ( args.size() == 2 )
+        {
+            const auto y = parseNumber( args[ 1 ] );
+            if ( !y )
+            {
+                return false;
+            }
+            out.y = { *y, Length::Unit::None };
+        }
+        if ( name == "scaley" )
+        {
+            out.y = out.x;
+            out.x = { 1.0, Length::Unit::None };
+        }
+        return true;
+    }
+    if ( name == "rotate" )
+    {
+        if ( args.size() != 1 )
+        {
+            return false;
+        }
+        const auto angle = parseAngle( args[ 0 ] );
+        if ( !angle )
+        {
+            return false;
+        }
+        out.kind = TransformFunction::Kind::Rotate;
+        out.angle = *angle;
+        return true;
+    }
+    if ( name == "matrix" )
+    {
+        if ( args.size() != 6 )
+        {
+            return false;
+        }
+        out.kind = TransformFunction::Kind::Matrix;
+        for ( std::size_t i = 0; i < 6; ++i )
+        {
+            const auto number = parseNumber( args[ i ] );
+            if ( !number )
+            {
+                return false;
+            }
+            out.matrix[ i ] = *number;
+        }
+        return true;
+    }
+    return false;
+}
+
+bool
+applyTransform( std::vector< TransformFunction >& transforms, std::string_view value )
+{
+    const std::string_view text = trimmed( value );
+    if ( lowered( text ) == "none" )
+    {
+        transforms.clear();
+        return true;
+    }
+
+    std::vector< TransformFunction > parsed;
+    for ( const std::string_view token : splitWhitespace( text ) )
+    {
+        TransformFunction function;
+        if ( !parseTransformFunction( token, function ) )
+        {
+            return false;
+        }
+        parsed.push_back( function );
+    }
+    if ( parsed.empty() )
+    {
+        return false;
+    }
+    transforms = std::move( parsed );
+    return true;
+}
+
+std::optional< Length >
+parseOriginComponent( std::string_view token, bool& horizontal, bool& vertical )
+{
+    const std::string text = lowered( token );
+    if ( text == "left" )
+    {
+        horizontal = true;
+        return Length { 0, Length::Unit::Percent };
+    }
+    if ( text == "right" )
+    {
+        horizontal = true;
+        return Length { 100, Length::Unit::Percent };
+    }
+    if ( text == "top" )
+    {
+        vertical = true;
+        return Length { 0, Length::Unit::Percent };
+    }
+    if ( text == "bottom" )
+    {
+        vertical = true;
+        return Length { 100, Length::Unit::Percent };
+    }
+    if ( text == "center" )
+    {
+        return Length { 50, Length::Unit::Percent };
+    }
+    return Length::parse( token );
+}
+
+bool
+applyTransformOrigin( ComputedStyle& style, std::string_view value )
+{
+    const std::vector< std::string_view > tokens = splitWhitespace( value );
+    if ( tokens.empty() || tokens.size() > 2 )
+    {
+        return false;
+    }
+
+    bool horizontal = false;
+    bool vertical = false;
+    const auto first = parseOriginComponent( tokens[ 0 ], horizontal, vertical );
+    if ( !first )
+    {
+        return false;
+    }
+
+    style.transform_origin_x = Length { 50, Length::Unit::Percent };
+    style.transform_origin_y = Length { 50, Length::Unit::Percent };
+    if ( tokens.size() == 1 )
+    {
+        if ( vertical && !horizontal )
+        {
+            style.transform_origin_y = *first;
+        }
+        else
+        {
+            style.transform_origin_x = *first;
+        }
+        return true;
+    }
+
+    bool secondHorizontal = false;
+    bool secondVertical = false;
+    const auto second = parseOriginComponent( tokens[ 1 ], secondHorizontal, secondVertical );
+    if ( !second )
+    {
+        return false;
+    }
+    // Keywords may appear in either order, as in `top left`.
+    if ( vertical && !horizontal )
+    {
+        style.transform_origin_y = *first;
+        style.transform_origin_x = *second;
+        return true;
+    }
+    style.transform_origin_x = *first;
+    style.transform_origin_y = *second;
+    return true;
+}
+
 // Applies one typed declaration. Returns false when the property is not a
 // typed property (transitions, animations and custom properties).
 bool
@@ -915,6 +1183,14 @@ applyTypedProperty( ComputedStyle& style, const std::string& property, std::stri
     else if ( property == "box-shadow" )
     {
         applyBoxShadow( style.box_shadows, value );
+    }
+    else if ( property == "transform" )
+    {
+        applyTransform( style.transforms, value );
+    }
+    else if ( property == "transform-origin" )
+    {
+        applyTransformOrigin( style, value );
     }
     else
     {

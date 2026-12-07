@@ -53,10 +53,8 @@ so ported themes using `[disabled]` keep working.
 Specificity is the sum of the compounds; each id counts 100, each
 class/state/attribute 10 and each type 1.
 
-Not supported: pseudo-elements and `transform`. A rule that uses a
-pseudo-element is rejected and reported; the rest of the sheet still loads.
-`transform` is parsed as an unknown property and ignored rather than
-half-implemented, because the reference canvas has no transform stack.
+Not supported: pseudo-elements. A rule that uses a pseudo-element is rejected
+and reported; the rest of the sheet still loads.
 
 ## Animations
 
@@ -106,6 +104,8 @@ Specificity follows CSS: id > class/state > type; ties use source order.
 | `align-items` | `stretch`, `flex-start`/`start`, `flex-end`/`end`, `center`, `baseline` |
 | `flex-wrap` | `nowrap`, `wrap`, `wrap-reverse` |
 | `box-shadow` | `[inset] x y [blur] [spread] [colour]`, comma separated |
+| `transform` | `translate()`, `translateX()`, `translateY()`, `scale()`, `scaleX()`, `scaleY()`, `rotate()`, `matrix()` |
+| `transform-origin` | 1–2 `left`/`right`/`center`/`top`/`bottom` keywords or lengths |
 | `transition` | property, duration, delay and timing function, comma separated |
 | `transition-property`, `transition-duration`, `transition-delay`, `transition-timing-function` | longhands |
 | `animation` | name, duration, delay, iteration count, timing, direction, fill mode |
@@ -147,8 +147,9 @@ explicit widget bounds and does not reflow.
 
 `box-shadow` layers paint behind Button and TextField backgrounds. A layer is
 `[inset] offset-x offset-y [blur] [spread] [colour]`; when the colour is omitted
-a translucent black is used. The reference canvas paints outer shadows only;
-the `inset` flag is parsed and exposed but not rendered.
+a translucent black is used. Outer shadows paint before the background, while
+`inset` layers paint above the background and below the border and text, fading
+from the element's edge towards its centre.
 
 ```css
 Button.elevated {
@@ -158,6 +159,21 @@ Button.elevated {
 
 TextField {
     padding-left: var(--field-padding);
+}
+```
+
+`transform` accepts `translate()`/`translateX()`/`translateY()`,
+`scale()`/`scaleX()`/`scaleY()`, `rotate()` and `matrix()`, applied left to
+right around `transform-origin`. Translate percentages resolve against the
+widget's width/height, lengths follow the usual units and rotate takes `deg`
+(default), `rad`, `grad` or `turn`. A transformed widget paints its subtree
+offscreen and blits it back, so children and shadows move together; the capture
+covers the widget bounds plus its shadow margin.
+
+```css
+Chip {
+    transform: translateY(-2px) scale(1.1);
+    transform-origin: center;
 }
 ```
 

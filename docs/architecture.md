@@ -61,15 +61,16 @@ may inherit custom properties from it.
 The reference layer is a separate target and links FreeType and libpng:
 
 - `Canvas` rasterises at 3x supersampling and downsamples in `image()`,
-  providing anti-aliased rounded rectangles, strokes, lines, soft shadows and
-  text.
+  providing anti-aliased rounded rectangles, strokes, lines, outer and inset
+  shadows, affine image blits and text.
 - `TextEngine` rasterises UTF-8 with FreeType and falls back to a CJK face when
   the primary font lacks a glyph.
 - `Widget` and the controls map their state to `StyleNode` and paint their
   computed style. `ComputedStyle` carries the parsed box model, but layout is
   explicit bounds: the controls apply padding to their content box and honour
   `display: none`, while margins, sizes and flex properties stay declarative
-  for hosts.
+  for hosts. A `transform` renders the widget subtree to an offscreen `Canvas`
+  shifted by `setOrigin()`, then composites it with `drawImageTransformed()`.
 
 ## Thread safety
 
