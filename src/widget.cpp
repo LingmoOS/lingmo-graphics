@@ -181,6 +181,28 @@ Widget::fontSize() const
 }
 
 void
+Widget::paintFocusRing( Canvas& canvas, const Rect& rect, double radius, double thickness ) const
+{
+    if ( !hasState( "focus" ) || thickness <= 0 )
+    {
+        return;
+    }
+
+    const Color outer = themeColor( "--colorStrokeFocus1", themeColor( "--focus-ring-color", { 0xFF, 0xFF, 0xFF } ) );
+    const Color inner = themeColor( "--colorStrokeFocus2", themeColor( "--focus-ring-color", { 0x00, 0x00, 0x00 } ) );
+
+    const Rect outerRect {
+        rect.x - thickness * 2, rect.y - thickness * 2, rect.width + thickness * 4, rect.height + thickness * 4
+    };
+    canvas.strokeRoundedRect( outerRect, radius + thickness * 2, thickness, outer );
+
+    const Rect innerRect {
+        rect.x - thickness, rect.y - thickness, rect.width + thickness * 2, rect.height + thickness * 2
+    };
+    canvas.strokeRoundedRect( innerRect, radius + thickness, thickness, inner );
+}
+
+void
 Widget::invalidateStyle()
 {
     m_styleValid = false;

@@ -40,6 +40,7 @@ jobs:
         run: |
           find install -name LingmoGraphicsConfig.cmake | grep -q .
           find install -name 'lingmo-graphics.pc' | grep -q .
+          find install -name 'fluent.css' | grep -q .
           test -x install/bin/lingmo-graphics-validate
 
   sanitizers:

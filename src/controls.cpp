@@ -96,6 +96,7 @@ Button::paintSelf( Canvas& canvas ) const
         ink = withOpacity( ink, *computed.opacity );
     }
     drawCenteredText( canvas, rect, m_text, size, ink, weight );
+    paintFocusRing( canvas, rect, radius );
 }
 
 Label::Label()
@@ -153,7 +154,7 @@ CheckBox::paintSelf( Canvas& canvas ) const
     const int weight = computed.font_weight.value_or( 400 );
     const bool checked = hasState( "checked" );
 
-    const double boxSize = std::min( { rect.height, rect.width, 22.0 } );
+    const double boxSize = std::min( { rect.height, rect.width, themeLength( "--checkbox-size", 22.0 ) } );
     const Rect box { rect.x, rect.y + ( rect.height - boxSize ) / 2.0, boxSize, boxSize };
     const double radius = radiusFor( computed, boxSize, size, boxSize * 0.24 );
 
@@ -166,7 +167,12 @@ CheckBox::paintSelf( Canvas& canvas ) const
 
     if ( !checked )
     {
-        canvas.strokeRoundedRect( box, radius, 1.0, themeColor( "--border", { 0xD7, 0xDB, 0xE0 } ) );
+        const double border = computed.border_width.value_or( 1 );
+        if ( border > 0 )
+        {
+            canvas.strokeRoundedRect(
+                box, radius, border, computed.border_color.value_or( themeColor( "--border", { 0xD7, 0xDB, 0xE0 } ) ) );
+        }
     }
     else
     {
@@ -189,12 +195,15 @@ CheckBox::paintSelf( Canvas& canvas ) const
     if ( !m_text.empty() )
     {
         const Rect textRect { box.right() + 8, rect.y, std::max( 0.0, rect.width - boxSize - 8 ), rect.height };
-        Color ink = computed.color.value_or( themeColor( "--text", { 0x1F, 0x23, 0x28 } ) );
+        Color ink = hasState( "disabled" ) ? themeColor( "--disabled-text", { 0x9A, 0xA0, 0xA6 } )
+                                           : computed.color.value_or( themeColor( "--text", { 0x1F, 0x23, 0x28 } ) );
         const double ascent = canvas.ascent( size, weight );
         const double descent = canvas.descent( size, weight );
         canvas.drawText(
             textRect.x, textRect.y + ( textRect.height + ascent - descent ) / 2.0, m_text, size, ink, weight );
     }
+
+    paintFocusRing( canvas, box, radius );
 }
 
 Switch::Switch()
@@ -207,18 +216,21 @@ Switch::paintSelf( Canvas& canvas ) const
 {
     const Rect rect = bounds();
     const bool checked = hasState( "checked" );
-    const double trackHeight = std::min( rect.height, 24.0 );
-    const double trackWidth = std::min( rect.width, 44.0 );
+    const double trackHeight = std::min( rect.height, themeLength( "--switch-track-height", 24.0 ) );
+    const double trackWidth = std::min( rect.width, themeLength( "--switch-track-width", 44.0 ) );
     const Rect track { rect.x, rect.y + ( rect.height - trackHeight ) / 2.0, trackWidth, trackHeight };
 
     const Color trackColor = checked ? themeColor( "--highlight", { 0x3B, 0x82, 0xF6 } )
                                      : themeColor( "--switch-track", { 0xC9, 0xCE, 0xD5 } );
     canvas.fillRoundedRect( track, trackHeight / 2.0, trackColor );
 
-    const double handleSize = trackHeight - 4.0;
-    const double handleX = checked ? track.right() - 2.0 - handleSize : track.x + 2.0;
-    const Rect handle { handleX, track.y + 2.0, handleSize, handleSize };
+    const double handleSize = std::min( trackHeight - 4.0, themeLength( "--switch-thumb-size", trackHeight - 4.0 ) );
+    const double margin = ( trackHeight - handleSize ) / 2.0;
+    const double handleX = checked ? track.right() - margin - handleSize : track.x + margin;
+    const Rect handle { handleX, track.y + margin, handleSize, handleSize };
     canvas.fillRoundedRect( handle, handleSize / 2.0, themeColor( "--switch-handle", { 0xFF, 0xFF, 0xFF } ) );
+
+    paintFocusRing( canvas, track, trackHeight / 2.0 );
 }
 
 TextField::TextField()
@@ -258,17 +270,17 @@ TextField::paintSelf( Canvas& canvas ) const
 
     const bool empty = m_text.empty();
     const std::string_view text = empty ? std::string_view( m_placeholder ) : std::string_view( m_text );
-    if ( text.empty() )
+    if ( !text.empty() )
     {
-        return;
+        Color ink = empty ? themeColor( "--placeholder-text", { 0x8A, 0x90, 0x98 } )
+                          : computed.color.value_or( themeColor( "--text", { 0x1F, 0x23, 0x28 } ) );
+        const double ascent = canvas.ascent( size, weight );
+        const double descent = canvas.descent( size, weight );
+        const double baseline = rect.y + ( rect.height + ascent - descent ) / 2.0;
+        canvas.drawText( rect.x + themeLength( "--field-padding", 10.0 ), baseline, text, size, ink, weight );
     }
 
-    Color ink = empty ? themeColor( "--placeholder-text", { 0x8A, 0x90, 0x98 } )
-                      : computed.color.value_or( themeColor( "--text", { 0x1F, 0x23, 0x28 } ) );
-    const double ascent = canvas.ascent( size, weight );
-    const double descent = canvas.descent( size, weight );
-    const double baseline = rect.y + ( rect.height + ascent - descent ) / 2.0;
-    canvas.drawText( rect.x + 10, baseline, text, size, ink, weight );
+    paintFocusRing( canvas, rect, radius );
 }
 
 }  // namespace Lingmo::render

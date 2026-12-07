@@ -42,6 +42,8 @@ endif ()
 
 install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/lingmo-graphics)
+install(DIRECTORY themes/ DESTINATION ${CMAKE_INSTALL_DATADIR}/lingmo-graphics/themes
+    FILES_MATCHING PATTERN "*.css")
 
 configure_file(cmake/lingmo-graphics.pc.in ${CMAKE_CURRENT_BINARY_DIR}/lingmo-graphics.pc @ONLY)
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/lingmo-graphics.pc DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)

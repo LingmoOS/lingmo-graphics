@@ -57,6 +57,7 @@ protected:
     Color themeColor( std::string_view name, Color fallback ) const;
     double themeLength( std::string_view name, double fallback ) const;
     double fontSize() const;
+    void paintFocusRing( Canvas& canvas, const Rect& rect, double radius, double thickness = 2.0 ) const;
 
 private:
     void invalidateStyle();

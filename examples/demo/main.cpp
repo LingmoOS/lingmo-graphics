@@ -90,6 +90,13 @@ renderTheme( const render::StyleSheet& sheet, bool dark )
     disabled->setState( "disabled", true );
     root.addChild( std::move( disabled ) );
 
+    auto focused = std::make_unique< render::Button >();
+    focused->setText( "聚焦" );
+    focused->setStyleClasses( { "outline" } );
+    focused->setBounds( { 544, 128, 112, 40 } );
+    focused->setState( "focus", true );
+    root.addChild( std::move( focused ) );
+
     auto field = std::make_unique< render::TextField >();
     field->setPlaceholder( "搜索设置…" );
     field->setBounds( { 48, 208, 320, 42 } );

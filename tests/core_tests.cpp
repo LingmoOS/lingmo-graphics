@@ -3,6 +3,10 @@
 
 #include <gtest/gtest.h>
 
+#include <fstream>
+#include <sstream>
+#include <string>
+
 #include "lingmo/graphics/color.h"
 #include "lingmo/graphics/length.h"
 #include "lingmo/graphics/resolver.h"
@@ -255,4 +259,65 @@ TEST( ValueTest, ParsesColoursAndLengths )
     EXPECT_DOUBLE_EQ( 12, render::Length::parse( "12px" )->value );
     EXPECT_EQ( render::Length::Unit::Percent, render::Length::parse( "50%" )->unit );
     EXPECT_FALSE( render::Length::parse( "12pt" ) );
+}
+
+TEST( StyleSheetTest, IgnoresCommentsBetweenDeclarations )
+{
+    const auto parsed = render::StyleSheet::parse( ":root { --a: #fff; /* note */ --b: #000; }\n" );
+    ASSERT_TRUE( parsed.ok() );
+    ASSERT_EQ( 1u, parsed.sheet.rules().size() );
+    EXPECT_EQ( 2u, parsed.sheet.rules()[ 0 ].declarations.size() );
+}
+
+TEST( StyleSheetTest, CustomPropertyNamesKeepTheirCase )
+{
+    const auto parsed
+        = render::StyleSheet::parse( ":root { --ColorBrand: #123456; }\nButton { color: var(--ColorBrand); }\n" );
+    ASSERT_TRUE( parsed.ok() );
+    const render::StyleResolver resolver( parsed.sheet, render::StyleNode::root() );
+    EXPECT_EQ( "#123456", resolver.variable( "--ColorBrand" ) );
+    EXPECT_FALSE( resolver.variable( "--colorbrand" ) );
+
+    render::StyleNode button;
+    button.type = "Button";
+    EXPECT_EQ( render::Color::parse( "#123456" )->argb(), resolver.compute( button ).color->argb() );
+}
+
+TEST( FluentThemeTest, MapsTokensToReferenceWidgets )
+{
+    std::ifstream file( std::string( LINGMO_GRAPHICS_THEME_DIR ) + "/fluent.css" );
+    ASSERT_TRUE( file ) << "Cannot open the Fluent theme";
+    std::ostringstream buffer;
+    buffer << file.rdbuf();
+
+    const auto parsed = render::StyleSheet::parse( buffer.str() );
+    ASSERT_TRUE( parsed.ok() ) << parsed.errors.front().message;
+
+    const render::StyleResolver light( parsed.sheet, render::StyleNode::root( false ) );
+    render::StyleNode primary;
+    primary.type = "Button";
+    primary.classes = { "primary" };
+    const auto primaryStyle = light.compute( primary );
+    ASSERT_TRUE( primaryStyle.background_color );
+    EXPECT_EQ( render::Color::parse( "#0078d4" )->argb(), primaryStyle.background_color->argb() );
+    ASSERT_TRUE( primaryStyle.border_radius );
+    EXPECT_DOUBLE_EQ( 4, primaryStyle.border_radius->value );
+
+    const render::StyleResolver dark( parsed.sheet, render::StyleNode::root( true ) );
+    EXPECT_EQ( render::Color::parse( "#106ebe" )->argb(), dark.compute( primary ).background_color->argb() );
+
+    render::StyleNode field;
+    field.type = "TextField";
+    field.states = { "focus" };
+    const auto fieldStyle = light.compute( field );
+    ASSERT_TRUE( fieldStyle.border_width );
+    ASSERT_TRUE( fieldStyle.border_color );
+    EXPECT_DOUBLE_EQ( 2, *fieldStyle.border_width );
+    EXPECT_EQ( render::Color::parse( "#0078d4" )->argb(), fieldStyle.border_color->argb() );
+
+    const render::Theme lightTheme = render::Theme::fromStyleSheet( parsed.sheet, false );
+    const render::Theme darkTheme = render::Theme::fromStyleSheet( parsed.sheet, true );
+    EXPECT_EQ( render::Color::parse( "#ffffff" )->argb(), lightTheme.color( "--colorNeutralBackground1" )->argb() );
+    EXPECT_EQ( render::Color::parse( "#ffffff" )->argb(), lightTheme.color( "--background" )->argb() );
+    EXPECT_EQ( render::Color::parse( "#292929" )->argb(), darkTheme.color( "--background" )->argb() );
 }

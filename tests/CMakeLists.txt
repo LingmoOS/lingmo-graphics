@@ -5,6 +5,8 @@ find_package(GTest REQUIRED)
 
 add_executable(lingmo-graphics-core-tests core_tests.cpp)
 target_link_libraries(lingmo-graphics-core-tests PRIVATE Lingmo::Graphics GTest::gtest_main)
+target_compile_definitions(lingmo-graphics-core-tests
+    PRIVATE LINGMO_GRAPHICS_THEME_DIR="${PROJECT_SOURCE_DIR}/themes")
 add_test(NAME lingmo-graphics-core-tests COMMAND lingmo-graphics-core-tests)
 
 if (LINGMO_GRAPHICS_BUILD_REFERENCE)

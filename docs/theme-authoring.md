@@ -111,6 +111,15 @@ TextField {
 }
 ```
 
+## Fluent UI tokens
+
+`themes/fluent.css` is a working example that keeps Microsoft Fluent UI v9's
+token names (`--colorNeutralBackground1`, `--borderRadiusMedium`,
+`--fontSizeBase300`, ...). Custom property names are case-sensitive, so the
+camel-cased Fluent names resolve exactly as written. The reference aliases
+(`--background`, `--highlight`, ...) derive from those tokens for both the
+light and dark themes.
+
 ## Fonts in the demo
 
 The reference text engine uses, in order:

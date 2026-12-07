@@ -11,5 +11,7 @@
 - Reference widgets (Button, Label, CheckBox, Switch, TextField) and a
   supersampled software canvas with FreeType text and libpng output.
 - Software-rendered light/dark demo and `lingmo-graphics-validate`.
+- Fluent UI v9 token theme (`themes/fluent.css`) with Fluent Button,
+  CheckBox, Switch and TextField styling plus a two-colour focus ring.
 - CMake package, pkg-config files, Debian packaging, CI with sanitizers and a
   parser fuzz target.

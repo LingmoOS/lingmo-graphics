@@ -111,6 +111,21 @@ and 65,536 declarations, and reports `InputTooLarge`, `TooManyRules` or
 `TooManyDeclarations` instead of exhausting memory. Errors are recoverable:
 valid rules still load.
 
+## Fluent design theme
+
+[themes/fluent.css](themes/fluent.css) ports the Microsoft Fluent UI v9 web
+design tokens (MIT) onto this engine: camel-cased token names, light and dark
+values, Fluent corner radii, typography and brand colours. It styles the
+reference widgets as Fluent Button (default, primary, secondary, outline,
+subtle, hover, pressed, disabled), CheckBox, Switch and TextField, including a
+two-colour focus ring.
+
+```sh
+./build/examples/demo/lingmo-graphics-demo themes/fluent.css /tmp/fluent-demo
+```
+
+The Fluent token extraction notes are in [themes/README.md](themes/README.md).
+
 ## Reference widgets
 
 `Button`, `Label`, `CheckBox`, `Switch` and `TextField` paint their computed

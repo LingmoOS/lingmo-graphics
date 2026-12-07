@@ -303,6 +303,47 @@ stripImportant( std::string_view value )
     return trimmed( value );
 }
 
+// Replaces complete comments with spaces, keeping newlines so error offsets and
+// line numbers still match the original file. Unterminated comments are left
+// for the parser to report.
+std::string
+blankComments( std::string_view text )
+{
+    std::string result( text );
+    for ( std::size_t i = 0; i < result.size(); )
+    {
+        if ( result[ i ] == '"' || result[ i ] == '\'' )
+        {
+            const std::size_t next = skipString( result, i );
+            if ( next == kNpos )
+            {
+                break;
+            }
+            i = next;
+            continue;
+        }
+        if ( result[ i ] == '/' && i + 1 < result.size() && result[ i + 1 ] == '*' )
+        {
+            const std::size_t end = result.find( "*/", i + 2 );
+            if ( end == kNpos )
+            {
+                break;
+            }
+            for ( std::size_t j = i; j < end + 2; ++j )
+            {
+                if ( result[ j ] != '\n' )
+                {
+                    result[ j ] = ' ';
+                }
+            }
+            i = end + 2;
+            continue;
+        }
+        ++i;
+    }
+    return result;
+}
+
 }  // namespace
 
 ParseResult
@@ -318,6 +359,9 @@ parseStyleSheet( std::string_view text, const ParseOptions& options )
         addError( errors, text, 0, ParseErrorCode::InputTooLarge, "Style sheet is larger than the configured limit" );
         return { StyleSheet( std::vector< Rule > { } ), std::move( errors ) };
     }
+
+    const std::string sanitized = blankComments( text );
+    text = sanitized;
 
     while ( true )
     {
@@ -437,7 +481,8 @@ parseStyleSheet( std::string_view text, const ParseOptions& options )
                     errors, text, part.offset, ParseErrorCode::InvalidDeclaration, "Expected ':' in declaration" );
                 continue;
             }
-            const std::string property = lower( trimmed( declaration.substr( 0, colon ) ) );
+            const std::string rawProperty( trimmed( declaration.substr( 0, colon ) ) );
+            const std::string property = rawProperty.rfind( "--", 0 ) == 0 ? rawProperty : lower( rawProperty );
             const std::string_view value = stripImportant( declaration.substr( colon + 1 ) );
             if ( !validPropertyName( property ) )
             {
